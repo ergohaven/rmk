@@ -6,18 +6,17 @@
 //! re-publishes BatteryStatusEvent periodically so the split loop can forward.
 
 use embassy_futures::select::select;
-use embassy_nrf::interrupt;
 use embassy_nrf::interrupt::InterruptExt;
 use embassy_nrf::peripherals::{P0_31, SAADC};
 use embassy_nrf::saadc::{self, Input as _, Saadc};
-use embassy_nrf::{bind_interrupts, Peri};
+use embassy_nrf::{bind_interrupts, interrupt, Peri};
 use embassy_time::{with_timeout, Duration, Timer};
 use rmk::core_traits::Runnable;
 use rmk::event::{EventSubscriber, PeripheralBatteryRefreshEvent, SubscribableEvent};
 use rmk::input_device::battery::publish_battery_status;
 use rmk::types::battery::{BatteryStatus, ChargeState};
 
-use crate::battery_level::BatteryLevelTracker;
+use crate::battery_level::{median_raw_sample, BatteryLevelTracker};
 
 bind_interrupts!(struct SaadcIrqs {
     SAADC => saadc::InterruptHandler;
@@ -74,18 +73,13 @@ impl K04Battery {
         self.read_raw().await?;
         Timer::after(Duration::from_millis(30)).await;
 
-        let mut sum = 0u32;
-        let mut count = 0u32;
-
-        for _ in 0..3 {
-            if let Some(raw) = self.read_raw().await {
-                sum += raw as u32;
-                count += 1;
-            }
+        let mut readings = [None; 3];
+        for reading in &mut readings {
+            *reading = self.read_raw().await;
             Timer::after(Duration::from_millis(30)).await;
         }
 
-        (count > 0).then_some((sum / count) as u16)
+        median_raw_sample(readings)
     }
 
     async fn publish_sample(&mut self) {
@@ -97,7 +91,14 @@ impl K04Battery {
             // so publishing that sample would create a false 100% reading.
             None
         } else {
-            self.sample_raw().await.map(percent)
+            let measured = self.sample_raw().await.map(percent);
+            if self.level.needs_zero_confirmation(measured) {
+                // Publish only the fresh series. If it times out, keep the
+                // last trusted reading (or stay unknown on a cold boot).
+                self.sample_raw().await.map(percent)
+            } else {
+                measured
+            }
         };
         let level = self.level.observe(measured, charging);
         let status = if charging || level.is_some() {
