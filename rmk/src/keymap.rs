@@ -34,6 +34,24 @@ pub struct KeymapData<
     pub(crate) encoder_map: [[EncoderAction; NUM_ENCODER]; NUM_LAYER],
     /// Per-layer touchpad gesture actions
     pub(crate) touch_map: [[TouchAction; NUM_TOUCHPAD]; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_keys: [[[[KeyAction; COL]; ROW]; NUM_LAYER]; 2],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_encoders: [[[EncoderAction; NUM_ENCODER]; NUM_LAYER]; 2],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_key_coverage: [[[bool; COL]; ROW]; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_encoder_coverage: [[bool; NUM_ENCODER]; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_names: [[u8; 22]; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_name_lengths: [u8; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    application_name_coverage: [bool; NUM_LAYER],
+    #[cfg(feature = "ergohaven_rynk")]
+    held_actions: [[Option<KeyAction>; COL]; ROW],
+    #[cfg(feature = "ergohaven_rynk")]
+    held_encoder_actions: [[Option<KeyAction>; 2]; NUM_ENCODER],
     /// Per-layer activation flags
     layer_state: [bool; NUM_LAYER],
     /// Layer cache for key positions
@@ -71,6 +89,27 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             keymap,
             encoder_map,
             touch_map: [const { [] }; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_keys: [[[[KeyAction::No; COL]; ROW]; NUM_LAYER]; 2],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_encoders: [[[EncoderAction {
+                clockwise: KeyAction::No,
+                counter_clockwise: KeyAction::No,
+            }; NUM_ENCODER]; NUM_LAYER]; 2],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_key_coverage: [[[false; COL]; ROW]; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_encoder_coverage: [[false; NUM_ENCODER]; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_names: [[0; 22]; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_name_lengths: [0; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            application_name_coverage: [false; NUM_LAYER],
+            #[cfg(feature = "ergohaven_rynk")]
+            held_actions: [[None; COL]; ROW],
+            #[cfg(feature = "ergohaven_rynk")]
+            held_encoder_actions: [[None; 2]; NUM_ENCODER],
             layer_state: [false; NUM_LAYER],
             layer_cache: [[0; COL]; ROW],
             encoder_layer_cache: [[0u8; 2]; NUM_ENCODER],
@@ -96,6 +135,24 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             keymap: self.keymap,
             encoder_map: self.encoder_map,
             touch_map,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_keys: self.application_keys,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_encoders: self.application_encoders,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_key_coverage: self.application_key_coverage,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_encoder_coverage: self.application_encoder_coverage,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_names: self.application_names,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_name_lengths: self.application_name_lengths,
+            #[cfg(feature = "ergohaven_rynk")]
+            application_name_coverage: self.application_name_coverage,
+            #[cfg(feature = "ergohaven_rynk")]
+            held_actions: self.held_actions,
+            #[cfg(feature = "ergohaven_rynk")]
+            held_encoder_actions: self.held_encoder_actions,
             layer_state: self.layer_state,
             layer_cache: self.layer_cache,
             encoder_layer_cache: self.encoder_layer_cache,
@@ -130,6 +187,8 @@ struct KeyMapInner<'a> {
     num_layer: usize,
     num_encoder: usize,
     num_touchpad: usize,
+    #[cfg(feature = "ergohaven_rynk")]
+    application: crate::application_layout::ApplicationLayout<'a>,
     /// Flat layer data: num_layer * row * col
     layers: &'a mut [KeyAction],
     /// Flat encoder data: num_layer * num_encoder (None if no encoders)
@@ -221,6 +280,28 @@ impl KeyMapInner<'_> {
     }
 
     fn get_action_at(&self, source: KeyboardEventSource, layer_num: usize) -> KeyAction {
+        #[cfg(feature = "ergohaven_rynk")]
+        if self.application.live() && layer_num < self.num_layer {
+            match source {
+                KeyboardEventSource::Key(pos) if (pos.row as usize) < self.row && (pos.col as usize) < self.col => {
+                    return self.application.active_keys
+                        [self.layer_index(layer_num, pos.row as usize, pos.col as usize)];
+                }
+                KeyboardEventSource::RotaryEncoder(pos) if (pos.id as usize) < self.num_encoder => {
+                    let action = self.application.active_encoders[self.encoder_index(layer_num, pos.id as usize)];
+                    return match pos.direction {
+                        Direction::Clockwise => action.clockwise,
+                        Direction::CounterClockwise => action.counter_clockwise,
+                        Direction::None => KeyAction::No,
+                    };
+                }
+                _ => {}
+            }
+        }
+        self.get_default_action_at(source, layer_num)
+    }
+
+    fn get_default_action_at(&self, source: KeyboardEventSource, layer_num: usize) -> KeyAction {
         match source {
             KeyboardEventSource::Key(key_pos) => {
                 let row = key_pos.row as usize;
@@ -294,6 +375,16 @@ impl KeyMapInner<'_> {
     }
 
     fn get_action_with_layer_cache(&mut self, event: KeyboardEvent) -> KeyAction {
+        #[cfg(feature = "ergohaven_rynk")]
+        {
+            self.application.expire();
+            if !event.pressed {
+                let cached = self.held_action_slot(event.source).and_then(|slot| *slot);
+                if let Some(action) = cached {
+                    return action;
+                }
+            }
+        }
         if !event.pressed {
             let layer = self.replace_layer_cache(event.source, self.behavior.default_layer);
             return self.get_action_at(event.source, layer as usize);
@@ -306,6 +397,10 @@ impl KeyMapInner<'_> {
                     continue;
                 }
                 self.replace_layer_cache(event.source, layer_idx as u8);
+                #[cfg(feature = "ergohaven_rynk")]
+                if let Some(slot) = self.held_action_slot(event.source) {
+                    *slot = Some(action);
+                }
                 return action;
             }
             if layer_idx as u8 == self.behavior.default_layer {
@@ -315,7 +410,28 @@ impl KeyMapInner<'_> {
 
         // Keep release on the same transparent default-layer action as press.
         self.replace_layer_cache(event.source, self.behavior.default_layer);
+        #[cfg(feature = "ergohaven_rynk")]
+        if let Some(slot) = self.held_action_slot(event.source) {
+            *slot = Some(KeyAction::No);
+        }
         KeyAction::No
+    }
+
+    #[cfg(feature = "ergohaven_rynk")]
+    fn held_action_slot(&mut self, source: KeyboardEventSource) -> Option<&mut Option<KeyAction>> {
+        match source {
+            KeyboardEventSource::Key(pos) if (pos.row as usize) < self.row && (pos.col as usize) < self.col => {
+                let index = self.cache_index(pos.row as usize, pos.col as usize);
+                self.application.held_keys.get_mut(index)
+            }
+            KeyboardEventSource::RotaryEncoder(pos)
+                if pos.direction != Direction::None && (pos.id as usize) < self.num_encoder =>
+            {
+                let index = self.encoder_cache_index(pos.id as usize, pos.direction as usize);
+                self.application.held_encoders.get_mut(index)
+            }
+            _ => None,
+        }
     }
 
     fn get_activated_layer(&self) -> u8 {
@@ -440,8 +556,31 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
 
+        #[cfg(feature = "ergohaven_rynk")]
+        let (active_keys, staging_keys) = data.application_keys.split_at_mut(1);
+        #[cfg(feature = "ergohaven_rynk")]
+        let (active_encoders, staging_encoders) = data.application_encoders.split_at_mut(1);
+
         KeyMap {
             inner: RefCell::new(KeyMapInner {
+                #[cfg(feature = "ergohaven_rynk")]
+                application: crate::application_layout::ApplicationLayout {
+                    active_keys: active_keys[0].as_flattened_mut().as_flattened_mut(),
+                    staging_keys: staging_keys[0].as_flattened_mut().as_flattened_mut(),
+                    active_encoders: active_encoders[0].as_flattened_mut(),
+                    staging_encoders: staging_encoders[0].as_flattened_mut(),
+                    key_coverage: data.application_key_coverage.as_flattened_mut().as_flattened_mut(),
+                    encoder_coverage: data.application_encoder_coverage.as_flattened_mut(),
+                    names: &mut data.application_names,
+                    name_lengths: &mut data.application_name_lengths,
+                    name_coverage: &mut data.application_name_coverage,
+                    held_keys: data.held_actions.as_flattened_mut(),
+                    held_encoders: data.held_encoder_actions.as_flattened_mut(),
+                    revision: 0,
+                    staging_revision: None,
+                    deadline: None,
+                    staging_deadline: None,
+                },
                 row: ROW,
                 col: COL,
                 num_layer: NUM_LAYER,
@@ -523,6 +662,38 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn get_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {
         self.inner.borrow().get_action_at(source, layer)
+    }
+
+    pub(crate) fn get_default_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {
+        self.inner.borrow().get_default_action_at(source, layer)
+    }
+
+    #[cfg(feature = "ergohaven_rynk")]
+    pub(crate) fn application_supported(&self) -> bool {
+        let inner = self.inner.borrow();
+        inner.num_layer <= crate::application_layout::MAX_LAYERS
+            && inner.row <= u8::MAX as usize
+            && inner.col <= u8::MAX as usize
+            && inner.num_encoder <= u8::MAX as usize
+            && inner.layers.len() <= u16::MAX as usize
+    }
+
+    #[cfg(feature = "ergohaven_rynk")]
+    pub(crate) fn with_application<R>(
+        &self,
+        f: impl FnOnce(&mut crate::application_layout::ApplicationLayout<'a>) -> R,
+    ) -> R {
+        f(&mut self.inner.borrow_mut().application)
+    }
+
+    #[cfg(feature = "ergohaven_rynk")]
+    pub(crate) fn application_deadline(&self) -> Option<embassy_time::Instant> {
+        self.inner.borrow().application.next_deadline()
+    }
+
+    #[cfg(feature = "ergohaven_rynk")]
+    pub(crate) fn expire_application(&self) {
+        self.inner.borrow_mut().application.expire();
     }
 
     /// The layer a held key came from. Combos and macros use the top active layer.

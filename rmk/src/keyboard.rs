@@ -186,6 +186,8 @@ impl Runnable for Keyboard<'_> {
     /// The report is sent using `send_report`.
     async fn run(&mut self) -> ! {
         loop {
+            #[cfg(feature = "ergohaven_rynk")]
+            self.keymap.expire_application();
             #[cfg(feature = "ergohaven_window_switching")]
             self.expire_window_switch().await;
             // Wait for the next event, but wake up at the earliest pending deadline.
@@ -198,10 +200,19 @@ impl Runnable for Keyboard<'_> {
             );
             #[cfg(not(feature = "ergohaven_window_switching"))]
             let next = self.keyboard_event_subscriber.next_message_pure();
+            #[cfg(feature = "ergohaven_rynk")]
+            let next = async {
+                match embassy_futures::select::select(crate::application_layout::CHANGED.wait(), next).await {
+                    embassy_futures::select::Either::First(()) => None,
+                    embassy_futures::select::Either::Second(event) => Some(event),
+                }
+            };
             let event = match deadline {
                 Some(deadline) => with_deadline(deadline, next).await.ok(),
                 None => Some(next.await),
             };
+            #[cfg(feature = "ergohaven_rynk")]
+            let event = event.flatten();
             match event {
                 #[cfg(feature = "ergohaven_window_switching")]
                 Some(embassy_futures::select::Either::First(_)) => self.cancel_window_switch().await,
@@ -378,6 +389,8 @@ impl<'a> Keyboard<'a> {
         [
             one_shot,
             buffered,
+            #[cfg(feature = "ergohaven_rynk")]
+            self.keymap.application_deadline(),
             #[cfg(feature = "ergohaven_window_switching")]
             self.window_switch.map(|(_, deadline)| deadline),
             self.mouse.next_deadline(),

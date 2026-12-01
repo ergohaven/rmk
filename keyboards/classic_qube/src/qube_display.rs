@@ -456,7 +456,8 @@ where
         },
         ctx: RenderContext::default(),
         last_host_data: host_data,
-        last_layer_names_version: crate::layer_names::version(),
+        last_layer_names_version: crate::layer_names::version()
+            .wrapping_add(rmk::application_layout::names_generation()),
         last_render: Instant::from_ticks(0),
         last_modifier_render: Instant::from_ticks(0),
         pending: true,
@@ -553,7 +554,7 @@ where
     }
 
     fn sync_layer_names(&mut self) {
-        let version = crate::layer_names::version();
+        let version = crate::layer_names::version().wrapping_add(rmk::application_layout::names_generation());
         if version != self.last_layer_names_version {
             self.last_layer_names_version = version;
             self.request_redraw_region(LAYER_DIRTY);
@@ -911,8 +912,13 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
         let lp = battery_reading(ctx.peripheral_batteries.first().map(|b| b.0));
         let rp = battery_reading(ctx.peripheral_batteries.get(1).map(|b| b.0));
         let mut custom_name = [0u8; crate::layer_names::LAYER_NAME_MAX];
-        let name = crate::layer_names::copy_layer_name(ctx.layer, &mut custom_name)
-            .and_then(|len| core::str::from_utf8(&custom_name[..len]).ok())
+        let mut application_name = [0u8; 22];
+        let name = rmk::application_layout::copy_layer_name(ctx.layer, &mut application_name)
+            .and_then(|len| core::str::from_utf8(&application_name[..len]).ok())
+            .or_else(|| {
+                crate::layer_names::copy_layer_name(ctx.layer, &mut custom_name)
+                    .and_then(|len| core::str::from_utf8(&custom_name[..len]).ok())
+            })
             .unwrap_or_else(|| layer_name(ctx.layer));
 
         // Header.

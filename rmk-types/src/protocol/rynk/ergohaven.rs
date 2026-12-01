@@ -6,9 +6,10 @@
 //!
 //! Frames, errors and the upstream table are untouched. The wire a build speaks
 //! is named by [`ERGOHAVEN_RYNK_REVISION`], not `ProtocolVersion`, which RMK
-//! keeps while reshaping payloads: hosts require an exact match, and a test
+//! keeps while reshaping payloads: hosts accept known revisions, and a test
 //! fails whenever a wire snapshot changes without a new revision.
 
+use crate::action::{EncoderAction, KeyAction};
 use heapless::Vec;
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
@@ -22,12 +23,12 @@ use super::{FirmwareVersion, LayoutChunk};
 
 /// The Rynk wire this build speaks, upstream and Ergohaven commands together.
 /// Bump it whenever [`ERGOHAVEN_RYNK_WIRE_HASH`] changes.
-pub const ERGOHAVEN_RYNK_REVISION: u16 = 2;
+pub const ERGOHAVEN_RYNK_REVISION: u16 = 3;
 
 /// FNV-1a over the wire snapshots (`snapshots/wire_values.snap`,
 /// `snapshots/wire_frames.snap`, `snapshots/ergohaven.snap`) at
 /// [`ERGOHAVEN_RYNK_REVISION`].
-pub const ERGOHAVEN_RYNK_WIRE_HASH: u32 = 0x2c6f_b985;
+pub const ERGOHAVEN_RYNK_WIRE_HASH: u32 = 0x90460f4e;
 
 /// [`ErgohavenInfo::caps`] bits: what the firmware can do. Whether a board has
 /// something to do it with (a screen, layout options) is in its definition.
@@ -60,6 +61,8 @@ pub mod caps {
     pub const MAGIC_NKRO: u32 = 1 << 11;
     /// Understands the two Magic EEPROM handedness actions.
     pub const MAGIC_HANDS: u32 = 1 << 12;
+    /// Atomic native RAM application profiles with a host keepalive lease.
+    pub const APPLICATION_LAYOUTS: u32 = 1 << 13;
 }
 
 /// What `GetErgohavenInfo` reports.
@@ -160,6 +163,58 @@ pub struct WriteStatus {
     pub fault: bool,
 }
 
+/// Host loss restores Default after this interval, without modifying flash.
+pub const APPLICATION_LAYOUT_LEASE_MS: u64 = 2500;
+/// UTF-8 bytes per layer name, matching QMK matrix application profiles.
+pub const APPLICATION_LAYOUT_NAME_MAX: usize = 22;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+pub struct ApplicationLayoutState {
+    pub active: bool,
+    pub revision: u32,
+    pub rows: u8,
+    pub cols: u8,
+    pub layers: u8,
+    pub encoders: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+pub struct ApplicationLayoutRevision {
+    pub revision: u32,
+}
+
+/// Flat, column-first, then row, then layer order. Every key must be supplied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationLayoutKeys {
+    pub revision: u32,
+    pub start: u16,
+    pub actions: Vec<KeyAction, 8>,
+}
+impl MaxSize for ApplicationLayoutKeys {
+    const POSTCARD_MAX_SIZE: usize =
+        u32::POSTCARD_MAX_SIZE + u16::POSTCARD_MAX_SIZE + crate::heapless_vec_max_size::<KeyAction, 8>();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+pub struct ApplicationLayoutEncoder {
+    pub revision: u32,
+    pub layer: u8,
+    pub encoder_id: u8,
+    pub action: EncoderAction,
+}
+
+/// Names are complete UTF-8 values, not NUL-terminated setting records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationLayoutLayerName {
+    pub revision: u32,
+    pub layer: u8,
+    pub name: Vec<u8, 22>,
+}
+impl MaxSize for ApplicationLayoutLayerName {
+    const POSTCARD_MAX_SIZE: usize =
+        u32::POSTCARD_MAX_SIZE + u8::POSTCARD_MAX_SIZE + crate::heapless_vec_max_size::<u8, 22>();
+}
+
 endpoints! {
     // Ergohaven (0x7Exx).
     GetErgohavenInfo = 0x7E01: () => ErgohavenInfo;
@@ -177,6 +232,14 @@ endpoints! {
     /// before they land.
     CommitWrites = 0x7E50: () => WriteStatus;
     GetWriteStatus = 0x7E51: () => WriteStatus;
+    GetApplicationLayoutState = 0x7E60: () => ApplicationLayoutState;
+    BeginApplicationLayout = 0x7E61: ApplicationLayoutRevision => ();
+    SetApplicationLayoutKeys = 0x7E62: ApplicationLayoutKeys => ();
+    SetApplicationLayoutEncoder = 0x7E63: ApplicationLayoutEncoder => ();
+    SetApplicationLayoutLayerName = 0x7E64: ApplicationLayoutLayerName => ();
+    CommitApplicationLayout = 0x7E65: ApplicationLayoutRevision => ();
+    KeepaliveApplicationLayout = 0x7E66: ApplicationLayoutRevision => ();
+    DeactivateApplicationLayout = 0x7E67: () => ();
 }
 
 #[cfg(not(feature = "host"))]
@@ -293,7 +356,119 @@ mod tests {
             pending_macro_chunks: 5,
             fault: false,
         };
+        let revision = ApplicationLayoutRevision { revision: 300 };
+        let application_state = ApplicationLayoutState {
+            active: true,
+            revision: 300,
+            rows: 10,
+            cols: 8,
+            layers: 16,
+            encoders: 4,
+        };
+        let application_keys = ApplicationLayoutKeys {
+            revision: 300,
+            start: 128,
+            actions: heapless::Vec::from_slice(&[
+                crate::action::KeyAction::No,
+                crate::action::KeyAction::Transparent,
+                crate::action::KeyAction::Morse(3),
+                crate::action::KeyAction::TapHold(
+                    crate::action::Action::Key(crate::keycode::KeyCode::Hid(crate::keycode::HidKeyCode::A)),
+                    crate::action::Action::LayerOn(3),
+                    255,
+                ),
+            ])
+            .unwrap(),
+        };
+        let application_encoder = ApplicationLayoutEncoder {
+            revision: 300,
+            layer: 1,
+            encoder_id: 2,
+            action: crate::action::EncoderAction {
+                clockwise: crate::action::KeyAction::Morse(3),
+                counter_clockwise: crate::action::KeyAction::No,
+            },
+        };
+        let application_name = ApplicationLayoutLayerName {
+            revision: 300,
+            layer: 1,
+            name: heapless::Vec::from_slice(&[b'x'; 22]).unwrap(),
+        };
+        assert_max_size_bound(&round_trip(&application_state));
+        assert_max_size_bound(&round_trip(&revision));
+        assert_max_size_bound(&round_trip(&application_keys));
+        assert_max_size_bound(&round_trip(&application_encoder));
+        assert_max_size_bound(&round_trip(&application_name));
         let entries: Vec<(&str, Vec<u8>)> = alloc::vec![
+            ("ApplicationLayoutState", encode(&application_state)),
+            ("ApplicationLayoutRevision", encode(&revision)),
+            ("ApplicationLayoutKeys", encode(&application_keys)),
+            ("ApplicationLayoutEncoder", encode(&application_encoder)),
+            ("ApplicationLayoutLayerName", encode(&application_name)),
+            (
+                "GetApplicationLayoutState request",
+                frame(Cmd::GetApplicationLayoutState, &())
+            ),
+            (
+                "GetApplicationLayoutState reply",
+                frame(Cmd::GetApplicationLayoutState, &ok(application_state))
+            ),
+            (
+                "BeginApplicationLayout request",
+                frame(Cmd::BeginApplicationLayout, &revision)
+            ),
+            (
+                "BeginApplicationLayout reply",
+                frame(Cmd::BeginApplicationLayout, &ok(()))
+            ),
+            (
+                "SetApplicationLayoutKeys request",
+                frame(Cmd::SetApplicationLayoutKeys, &application_keys)
+            ),
+            (
+                "SetApplicationLayoutKeys reply",
+                frame(Cmd::SetApplicationLayoutKeys, &ok(()))
+            ),
+            (
+                "SetApplicationLayoutEncoder request",
+                frame(Cmd::SetApplicationLayoutEncoder, &application_encoder)
+            ),
+            (
+                "SetApplicationLayoutEncoder reply",
+                frame(Cmd::SetApplicationLayoutEncoder, &ok(()))
+            ),
+            (
+                "SetApplicationLayoutLayerName request",
+                frame(Cmd::SetApplicationLayoutLayerName, &application_name)
+            ),
+            (
+                "SetApplicationLayoutLayerName reply",
+                frame(Cmd::SetApplicationLayoutLayerName, &ok(()))
+            ),
+            (
+                "CommitApplicationLayout request",
+                frame(Cmd::CommitApplicationLayout, &revision)
+            ),
+            (
+                "CommitApplicationLayout reply",
+                frame(Cmd::CommitApplicationLayout, &ok(()))
+            ),
+            (
+                "KeepaliveApplicationLayout request",
+                frame(Cmd::KeepaliveApplicationLayout, &revision)
+            ),
+            (
+                "KeepaliveApplicationLayout reply",
+                frame(Cmd::KeepaliveApplicationLayout, &ok(()))
+            ),
+            (
+                "DeactivateApplicationLayout request",
+                frame(Cmd::DeactivateApplicationLayout, &())
+            ),
+            (
+                "DeactivateApplicationLayout reply",
+                frame(Cmd::DeactivateApplicationLayout, &ok(()))
+            ),
             ("ErgohavenInfo", encode(&info())),
             ("SettingValue", encode(&value)),
             ("SetSettingRequest", encode(&set)),
