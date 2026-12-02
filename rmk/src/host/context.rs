@@ -35,7 +35,7 @@ impl<'a> KeyboardContext<'a> {
 
     pub fn get_action(&self, layer: u8, row: u8, col: u8) -> KeyAction {
         self.keymap
-            .get_action_at(KeyboardEventSource::key_pos(col, row), layer as usize)
+            .get_default_action_at(KeyboardEventSource::key_pos(col, row), layer as usize)
     }
 
     pub fn get_action_flat(&self, index: usize) -> KeyAction {

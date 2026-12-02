@@ -254,9 +254,7 @@ fn ensure_initialized() {
         return;
     }
     SETTINGS[0].store(VERSION, Ordering::Relaxed);
-    if crate::board::AUTO_MODULES {
-        SETTINGS[IDX_MODULE_SELECT].store(0x30, Ordering::Relaxed);
-    }
+
     let default_ball_dpi = if cfg!(feature = "production_v22") { 2 } else { 4 };
     SETTINGS[IDX_LEFT_BALL_DPI].store(default_ball_dpi, Ordering::Relaxed);
     SETTINGS[IDX_RIGHT_BALL_DPI].store(default_ball_dpi, Ordering::Relaxed);
@@ -268,13 +266,13 @@ fn ensure_initialized() {
     SETTINGS[IDX_RIGHT_SCROLL_SENS].store(8, Ordering::Relaxed);
     SETTINGS[IDX_RIGHT_SNIPER_SENS].store(4, Ordering::Relaxed);
     SETTINGS[IDX_RIGHT_TEXT_SENS].store(16, Ordering::Relaxed);
-    SETTINGS[IDX_LED_BRIGHTNESS].store(8, Ordering::Relaxed);
-    SETTINGS[IDX_LED_TIMEOUT_SEC].store(1, Ordering::Relaxed);
+    SETTINGS[IDX_LED_BRIGHTNESS].store(crate::board::DEFAULT_LED_BRIGHTNESS, Ordering::Relaxed);
+    SETTINGS[IDX_LED_TIMEOUT_SEC].store(crate::board::DEFAULT_LED_TIMEOUT_SEC, Ordering::Relaxed);
     SETTINGS[IDX_LEFT_ENCODER_STEPS].store(0, Ordering::Relaxed);
     SETTINGS[IDX_RIGHT_ENCODER_STEPS].store(0, Ordering::Relaxed);
     rmk::input_device::rotary_encoder::set_encoder_steps(0, 1);
     rmk::input_device::rotary_encoder::set_encoder_steps(1, 1);
-    set_layer_color_index(0, 0);
+    set_layer_color_index(0, crate::board::DEFAULT_BASE_LAYER_COLOR);
     set_layer_color_index(1, 2);
     set_layer_color_index(2, 16);
     set_layer_color_index(3, 24);
@@ -299,6 +297,9 @@ fn ensure_initialized() {
 }
 
 fn module_selections() -> [ModuleSelection; 2] {
+    if crate::board::AUTO_MODULES {
+        return [ModuleSelection::Auto; 2];
+    }
     let packed = SETTINGS[IDX_MODULE_SELECT].load(Ordering::Relaxed);
     core::array::from_fn(|side| {
         ModuleSelection::from_raw(if packed & (0x10 << side) != 0 {
@@ -310,6 +311,11 @@ fn module_selections() -> [ModuleSelection; 2] {
 }
 
 fn apply_module_selection_runtime() {
+    if crate::board::K04_EXTENDED_SETTINGS {
+        // Keep legacy stored interval indices readable, but never throttle K:04 encoders.
+        rmk::input_device::rotary_encoder::set_encoder_interval_ms(0, 0);
+        rmk::input_device::rotary_encoder::set_encoder_interval_ms(1, 0);
+    }
     let selections = module_selections();
     MODULE_SELECTIONS.sender().send_if_modified(|current| {
         if current.as_ref() == Some(&selections) {

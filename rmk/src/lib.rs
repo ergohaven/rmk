@@ -57,6 +57,9 @@ compile_error!("feature `dfu_lock` requires the `_dfu` feature — enable `dfu_r
 // Re-export self as ::rmk for macro-generated code to work both inside and outside the crate
 extern crate self as rmk;
 
+#[cfg(feature = "ergohaven_rynk")]
+pub mod application_layout;
+
 // TODO: re-export to `constants`?
 pub(crate) use rmk_types::constants::*;
 
@@ -228,6 +231,11 @@ pub async fn initialize_keymap_and_storage_with_vial<
         }
         KeyMap::new(data, behavior_config, positional_config).await
     };
+
+    #[cfg(any(feature = "vial", feature = "ergohaven_rynk"))]
+    if let Some(callback) = device_settings.and_then(|settings| settings.on_keymap_loaded) {
+        callback(&keymap);
+    }
 
     (keymap, storage)
 }

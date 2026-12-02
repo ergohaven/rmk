@@ -277,6 +277,7 @@ mod tests {
             Cmd::Reboot,
             Cmd::StorageReset,
             Cmd::GetMatrixState,
+            Cmd::GetApplicationLayoutState,
             Cmd::GetKeyAction,
             Cmd::SetKeyAction,
             Cmd::SetSetting,

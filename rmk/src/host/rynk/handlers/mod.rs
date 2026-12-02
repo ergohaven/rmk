@@ -16,7 +16,7 @@ mod morse;
 mod status;
 pub(super) mod system;
 
-fn validate_magic_binding(binding: KeyAction) -> Result<(), RynkError> {
+pub(super) fn validate_magic_binding(binding: KeyAction) -> Result<(), RynkError> {
     crate::magic::key_action_is_supported(binding)
         .then_some(())
         .ok_or(RynkError::Invalid)

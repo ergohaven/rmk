@@ -32,17 +32,23 @@ const BASE_SETTING_KEYS: [u16; 84] = [
     320, 321, 322, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335,
 ];
 
-const SETTING_KEYS: [u16; 84 + if cfg!(feature = "qube") { 3 } else { 0 }] = {
-    let mut keys = [0; 84 + if cfg!(feature = "qube") { 3 } else { 0 }];
+const EXPOSED_BASE_SETTINGS: usize = if crate::board::K04_EXTENDED_SETTINGS { 82 } else { 84 };
+const SETTING_KEYS: [u16; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 } else { 0 }] = {
+    let mut keys = [0; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 } else { 0 }];
     let mut i = 0;
+    let mut out = 0;
     while i < BASE_SETTING_KEYS.len() {
-        keys[i] = BASE_SETTING_KEYS[i];
+        let key = BASE_SETTING_KEYS[i];
+        if !(crate::board::K04_EXTENDED_SETTINGS && (key == 325 || key == 326)) {
+            keys[out] = key;
+            out += 1;
+        }
         i += 1;
     }
     if cfg!(feature = "qube") {
-        keys[84] = 336;
-        keys[85] = 337;
-        keys[86] = 338;
+        keys[EXPOSED_BASE_SETTINGS] = 336;
+        keys[EXPOSED_BASE_SETTINGS + 1] = 337;
+        keys[EXPOSED_BASE_SETTINGS + 2] = 338;
     }
     keys
 };
@@ -62,7 +68,9 @@ fn set_display_setting(qsid: u16, value: u8) {
 
 const MODULE_SETTINGS_VERSION: u8 = if cfg!(feature = "standalone") { 10 } else { 9 };
 const LEGACY_TIMEOUT_SETTINGS_VERSION: u8 = 9;
-const AUTO_LAYER_TIMEOUT_MAX_INDEX: u8 = if cfg!(feature = "standalone") { 13 } else { 5 };
+const AUTO_LAYER_TIMEOUT_MAX_INDEX: u8 = if crate::board::K04_EXTENDED_SETTINGS {
+    if cfg!(feature = "standalone") { 19 } else { 11 }
+} else if cfg!(feature = "standalone") { 13 } else { 5 };
 
 // v9 saved the six original 250..=1500 ms presets as indices 0..=5.
 // Keep their effective durations when adding shorter presets in v10.
@@ -163,7 +171,7 @@ const MODULE_DEFAULTS: [u8; MODULE_SETTINGS_LEN] = {
     data[IDX_LEFT_TOUCH_AXIS] = crate::board::DEFAULT_TOUCH_AXIS[0];
     data[IDX_RIGHT_TOUCH_AXIS] = crate::board::DEFAULT_TOUCH_AXIS[1];
     data[IDX_FLAGS] = DEFAULT_ACCELERATION_FLAGS;
-    data[IDX_MODULE_SELECT] = 3 | (2 << 2) | if crate::board::AUTO_MODULES { 0x30 } else { 0 };
+    data[IDX_MODULE_SELECT] = 3 | (2 << 2);
     data[IDX_LEFT_SCROLL_SENS] = 8;
     data[IDX_RIGHT_SCROLL_SENS] = 8;
     data[IDX_LEFT_SNIPER_SENS] = 4;
@@ -172,8 +180,8 @@ const MODULE_DEFAULTS: [u8; MODULE_SETTINGS_LEN] = {
     data[IDX_RIGHT_TEXT_SENS] = 16;
     data[IDX_AUTO_LAYER] = 4;
     data[IDX_AUTO_FLAGS] = DEFAULT_AUTO_FLAGS;
-    data[IDX_LED_BRIGHTNESS] = 8;
-    data[IDX_LED_TIMEOUT_SEC] = 1;
+    data[IDX_LED_BRIGHTNESS] = crate::board::DEFAULT_LED_BRIGHTNESS;
+    data[IDX_LED_TIMEOUT_SEC] = crate::board::DEFAULT_LED_TIMEOUT_SEC;
     // Keep the former 30-minute index for downgrade compatibility.
     data[IDX_RESERVED_HOST_DISCONNECT_TIMEOUT] = 3;
     data[IDX_AUTO_LAYER_TIMEOUT] = if cfg!(feature = "standalone") { 9 } else { 1 };
@@ -182,7 +190,7 @@ const MODULE_DEFAULTS: [u8; MODULE_SETTINGS_LEN] = {
     data[IDX_LEFT_ENCODER_STEPS] = 0;
     data[IDX_RIGHT_ENCODER_STEPS] = 0;
     data[IDX_AUTO_LAYER_THRESHOLD] = 0;
-    data = set_default_layer_color(data, 0, 0);
+    data = set_default_layer_color(data, 0, crate::board::DEFAULT_BASE_LAYER_COLOR);
     data = set_default_layer_color(data, 1, 2);
     data = set_default_layer_color(data, 2, 16);
     data = set_default_layer_color(data, 3, 24);
@@ -225,9 +233,33 @@ const _: () = {
     }
 };
 
-static LAYER_NAME_LEN: [AtomicU8; LAYER_NAME_COUNT] = [const { AtomicU8::new(0) }; LAYER_NAME_COUNT];
-static LAYER_NAME_BYTES: [AtomicU8; LAYER_NAME_COUNT * LAYER_NAME_MAX] =
-    [const { AtomicU8::new(0) }; LAYER_NAME_COUNT * LAYER_NAME_MAX];
+// A fresh settings store does not invoke deserialize, so defaults must exist
+// before the first host read. Restored names still replace these values.
+static LAYER_NAME_LEN: [AtomicU8; LAYER_NAME_COUNT] = {
+    let mut lengths = [const { AtomicU8::new(0) }; LAYER_NAME_COUNT];
+    let mut index = 0;
+    while index < LAYER_NAME_COUNT {
+        let len = crate::DEFAULT_LAYER_NAMES[index].len();
+        assert!(len <= LAYER_NAME_MAX);
+        lengths[index] = AtomicU8::new(len as u8);
+        index += 1;
+    }
+    lengths
+};
+static LAYER_NAME_BYTES: [AtomicU8; LAYER_NAME_COUNT * LAYER_NAME_MAX] = {
+    let mut bytes = [const { AtomicU8::new(0) }; LAYER_NAME_COUNT * LAYER_NAME_MAX];
+    let mut index = 0;
+    while index < LAYER_NAME_COUNT {
+        let name = crate::DEFAULT_LAYER_NAMES[index].as_bytes();
+        let mut offset = 0;
+        while offset < name.len() {
+            bytes[index * LAYER_NAME_MAX + offset] = AtomicU8::new(name[offset]);
+            offset += 1;
+        }
+        index += 1;
+    }
+    bytes
+};
 static LAYER_NAMES_VERSION: AtomicU8 = AtomicU8::new(0);
 static MODULE_SETTINGS: [AtomicU8; MODULE_SETTINGS_LEN] = [const { AtomicU8::new(0) }; MODULE_SETTINGS_LEN];
 
@@ -238,6 +270,7 @@ pub const fn vial_device_settings() -> VialDeviceSettings<'static> {
         set_setting,
         serialize,
         deserialize,
+        on_keymap_loaded: Some(on_keymap_loaded),
     }
 }
 
@@ -254,7 +287,7 @@ pub fn copy_layer_name(layer: u8, out: &mut LayerNameString) -> bool {
     }
 
     let len = LAYER_NAME_LEN[index].load(Ordering::Acquire) as usize;
-    if len == 0 || len > LAYER_NAME_MAX {
+    if len > LAYER_NAME_MAX {
         return false;
     }
 
@@ -389,7 +422,7 @@ fn deserialize(bytes: &[u8]) {
             if migrate_placeholders {
                 migrate_legacy_placeholders();
             }
-            repair_unreadable_layer_names();
+            repair_layer_names(None);
             LAYER_NAMES_VERSION.fetch_add(1, Ordering::Relaxed);
             publish_module_settings();
             return;
@@ -399,7 +432,7 @@ fn deserialize(bytes: &[u8]) {
     deserialize_module_settings(&[]);
     deserialize_fixed_layer_names(bytes);
     migrate_legacy_placeholders();
-    repair_unreadable_layer_names();
+    repair_layer_names(None);
     LAYER_NAMES_VERSION.fetch_add(1, Ordering::Relaxed);
     publish_module_settings();
 }
@@ -478,15 +511,43 @@ fn layer_name_is_readable(bytes: &[u8]) -> bool {
     str::from_utf8(bytes).is_ok_and(|name| !name.chars().any(char::is_control))
 }
 
-fn repair_unreadable_layer_names() {
+fn on_keymap_loaded(keymap: &rmk::keymap::KeyMap<'_>) {
+    repair_layer_names(Some(keymap));
+    LAYER_NAMES_VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
+fn repair_layer_names(keymap: Option<&rmk::keymap::KeyMap<'_>>) {
     let mut bytes = [0u8; LAYER_NAME_MAX];
+    // Recognize the complete old factory profile in every supported format.
+    // Preserve readable custom names, including intentional blanks/Main.
+    let mut generated_profile = true;
+    for index in 0..LAYER_NAME_COUNT {
+        let len = LAYER_NAME_LEN[index].load(Ordering::Acquire).min(LAYER_NAME_MAX as u8) as usize;
+        let base = index * LAYER_NAME_MAX;
+        for (offset, byte) in bytes.iter_mut().enumerate() {
+            *byte = LAYER_NAME_BYTES[base + offset].load(Ordering::Relaxed);
+        }
+        if !crate::default_layer_names::is_factory_name(
+            index,
+            &bytes[..len],
+            crate::DEFAULT_LAYER_NAMES[index],
+        ) {
+            generated_profile = false;
+            break;
+        }
+    }
     for (index, default_name) in crate::DEFAULT_LAYER_NAMES.iter().enumerate() {
         let len = LAYER_NAME_LEN[index].load(Ordering::Acquire).min(LAYER_NAME_MAX as u8) as usize;
         let base = index * LAYER_NAME_MAX;
         for (offset, byte) in bytes.iter_mut().enumerate() {
             *byte = LAYER_NAME_BYTES[base + offset].load(Ordering::Relaxed);
         }
-        if !layer_name_is_readable(&bytes[..len]) {
+        let name = &bytes[..len];
+        let blank_or_main = name.is_empty() || (index == 0 && name.eq_ignore_ascii_case(b"Main"));
+        let generated = generated_profile
+            || (crate::default_layer_names::is_legacy_placeholder(index, name) && !blank_or_main);
+        let clear_unused = generated_profile && keymap.is_some_and(|map| !map.layer_has_assignments(index));
+        if !layer_name_is_readable(name) || (generated && (!default_name.is_empty() || clear_unused)) {
             store_raw_layer_name(index, default_name.as_bytes());
         }
     }
@@ -500,7 +561,7 @@ fn migrate_legacy_placeholders() {
         for (offset, byte) in bytes.iter_mut().enumerate() {
             *byte = LAYER_NAME_BYTES[base + offset].load(Ordering::Relaxed);
         }
-        if crate::default_layer_names::is_legacy_placeholder(index, &bytes[..len]) {
+        if !default_name.is_empty() && crate::default_layer_names::is_legacy_placeholder(index, &bytes[..len]) {
             store_raw_layer_name(index, default_name.as_bytes());
         }
     }
@@ -677,7 +738,10 @@ fn module_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
         pack_color(&mut data, 15, layer, module_layer_color_index(layer));
         layer += 1;
     }
-    data[25] = module_byte(IDX_MODULE_SELECT) & 0x3f;
+    data[25] = (module_byte(IDX_MODULE_SELECT) & 0x3f)
+        | if crate::board::K04_EXTENDED_SETTINGS {
+            0x80 | ((module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x10) << 2)
+        } else { 0 };
     data[26] = (module_byte(IDX_AXIS_FLAGS) & 0x0f)
         | ((module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x0f) << 4);
     data
@@ -775,9 +839,13 @@ fn serialize_module_settings() -> [u8; MODULE_SETTINGS_STORAGE_LEN] {
     // Twenty-one 5-bit colors use only bit 0 of byte 28. Reserve bits 6/7
     // for Auto, leaving existing settings and layer-name offsets unchanged.
     data[28] |= (module_byte(IDX_MODULE_SELECT) & 0x30) << 2;
+    if crate::board::K04_EXTENDED_SETTINGS {
+        // Bit 1 was zero in all legacy serializers; preserve color bit 0 and Auto bits 6/7.
+        data[28] |= (module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x10) >> 3;
+    }
     data[29] = (module_byte(IDX_RESERVED_HOST_DISCONNECT_TIMEOUT) & 0x0f)
         | ((module_byte(IDX_LEFT_ENCODER_INTERVAL).min(9) & 0x0f) << 4);
-    data[30] = module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX)
+    data[30] = (module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x0f)
         | ((module_byte(IDX_RIGHT_ENCODER_INTERVAL).min(9) & 0x0f) << 4);
     data[31] = (module_byte(IDX_MODULE_SELECT) & 0x0f) | ((module_byte(IDX_AXIS_FLAGS) & 0x0f) << 4);
     data[32] = (module_byte(IDX_LEFT_ENCODER_STEPS).min(7) & 0x0f)
@@ -835,7 +903,8 @@ fn deserialize_module_settings(data: &[u8]) {
     let auto_layer_timeout_index = if cfg!(feature = "standalone") && data[0] == LEGACY_TIMEOUT_SETTINGS_VERSION {
         migrate_legacy_timeout_index(data[30] & 0x0f)
     } else {
-        (data[30] & 0x0f).min(AUTO_LAYER_TIMEOUT_MAX_INDEX)
+        ((data[30] & 0x0f) | if crate::board::K04_EXTENDED_SETTINGS { (data[28] & 2) << 3 } else { 0 })
+            .min(AUTO_LAYER_TIMEOUT_MAX_INDEX)
     };
     MODULE_SETTINGS[IDX_AUTO_LAYER_TIMEOUT].store(auto_layer_timeout_index, Ordering::Relaxed);
     MODULE_SETTINGS[IDX_RIGHT_ENCODER_INTERVAL].store((data[30] >> 4).min(9), Ordering::Relaxed);
@@ -948,10 +1017,12 @@ fn module_set_touch_gestures(side: u8, enabled: bool) {
 fn module_selection_value(side: u8) -> u8 {
     let side = usize::from(side != 0);
     let select = module_byte(IDX_MODULE_SELECT);
-    if crate::board::AUTO_MODULES && select & (0x10 << side) != 0 {
-        4
+    let value = (select >> (side * 2)) & 0x03;
+    if crate::board::AUTO_MODULES {
+        // This is the editor's module category, not a hardware enable switch.
+        value.clamp(1, MODULE_SELECT_TOUCH)
     } else {
-        (select >> (side * 2)) & 0x03
+        value
     }
 }
 
@@ -960,11 +1031,12 @@ fn module_set_module_selection(side: u8, value: u8) {
     let auto = 0x10 << side;
     let shift = side * 2;
     let mut select = module_byte(IDX_MODULE_SELECT) & !auto;
-    if crate::board::AUTO_MODULES && value == 4 {
-        select |= auto;
+    let value = if crate::board::AUTO_MODULES {
+        value.clamp(1, MODULE_SELECT_TOUCH)
     } else {
-        select = (select & !(0x03 << shift)) | ((value.min(MODULE_SELECT_TOUCH) & 0x03) << shift);
-    }
+        value.min(MODULE_SELECT_TOUCH)
+    };
+    select = (select & !(0x03 << shift)) | ((value & 0x03) << shift);
     module_set_byte(IDX_MODULE_SELECT, select & 0x3f);
 }
 
@@ -1099,7 +1171,7 @@ mod qube_legacy_timeout_tests {
     #[test]
     fn qube_keeps_six_v9_timeout_indices() {
         assert_eq!(MODULE_SETTINGS_VERSION, 9);
-        assert_eq!(AUTO_LAYER_TIMEOUT_MAX_INDEX, 5);
+        assert_eq!(AUTO_LAYER_TIMEOUT_MAX_INDEX, if crate::board::K04_EXTENDED_SETTINGS { 11 } else { 5 });
         reset_module_settings();
         assert_eq!(module_byte(IDX_AUTO_LAYER_TIMEOUT), 1); // 500 ms
 

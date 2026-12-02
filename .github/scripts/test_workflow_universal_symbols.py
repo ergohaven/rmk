@@ -4,6 +4,7 @@ import hashlib
 import itertools
 import json
 import pathlib
+import re
 import shlex
 import subprocess
 import tomllib
@@ -14,6 +15,10 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASELINE = json.loads((ROOT / '.github/scripts/fixtures/universal_geometry_baseline.json').read_text())
 PROFILE_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/universal_profile_baseline.json').read_text())
+PHENOM_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/phenom_accepted_descriptors.json').read_text())
+K04_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/k04_followon_descriptors.json').read_text())
+PAUSED_PHENOM = json.loads((ROOT / '.github/scripts/fixtures/paused_phenom_profiles.json').read_text())
+RELEASE = json.loads((ROOT / '.github/scripts/fixtures/release_identity.json').read_text())
 GEOMETRY = ['Universal Symbols geometry', 'ANSI', 'ISO']
 ISO_FEATURES = {'universal_symbols_iso', 'universal_symbols_iso_bit0', 'universal_symbols_iso_bit1'}
 # Keep the immutable 22-profile fixture for manual Vial and historical proofs.
@@ -21,9 +26,32 @@ OFFICIAL_BASELINE_ROWS = {job: [row for row in entries if not row['output_name']
                           for job, entries in BASELINE['rows'].items()}
 
 
+def before_release_identity(path, payload=None):
+    """Reverse only the two public version fields; keep historical guards intact."""
+    current = (ROOT / path).read_bytes() if payload is None else payload
+    if path not in RELEASE['descriptor_hashes']:
+        return current
+    assert hashlib.sha256(current).hexdigest() == RELEASE['descriptor_hashes'][path], path
+    definition = json.loads(current)
+    assert definition['firmware']['version'] == definition['firmwareVersion'] == RELEASE['public_version'], path
+    previous, count = re.subn(
+        rb'("(?:version|firmwareVersion)"\s*:\s*")' + re.escape(RELEASE['public_version'].encode()) + rb'(")',
+        lambda match: match[1] + RELEASE['previous_public_version'].encode() + match[2], current)
+    assert count == 2, path
+    assert hashlib.sha256(previous).hexdigest() == RELEASE['previous_descriptor_hashes'][path], path
+    return previous
+
+
 def rows():
     jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
     return {job: jobs[job]['strategy']['matrix']['include'] for job in BASELINE['rows']}
+
+
+def geometry_rows():
+    """Retain descriptor/feature coverage for the paused manual Phenom profiles."""
+    current = rows()
+    current['build'].extend(copy.deepcopy(PAUSED_PHENOM['rows']))
+    return current
 
 
 def width(label):
@@ -75,10 +103,35 @@ def visible(key, values):
 
 
 class WorkflowUniversalSymbolsTests(unittest.TestCase):
+    def test_release_identity_has_complete_active_descriptor_inventory(self):
+        selected = {f"keyboards/{row['keyboard']}/{row['vial_json']}"
+                    for entries in rows().values() for row in entries}
+        expected = selected | {path.replace('_universal.json', '.json') for path in selected}
+        self.assertEqual(len(expected), 28)
+        self.assertEqual(set(RELEASE['descriptor_hashes']), expected)
+        self.assertEqual(set(RELEASE['previous_descriptor_hashes']), expected)
+        self.assertEqual(RELEASE['source_base'], '357f60c28cefdf27c682d3c22b9034cfa2799ada')
+        self.assertEqual((RELEASE['public_version'], RELEASE['internal_version'], RELEASE['usb_bcd']),
+                         ('0.4', '0.4.0', '0x0400'))
+        for path in sorted(expected):
+            with self.subTest(path=path):
+                original = subprocess.check_output(['git', 'show', RELEASE['source_base'] + ':' + path], cwd=ROOT)
+                self.assertEqual(before_release_identity(path), original)
+
+    def test_release_identity_rejects_version_and_non_version_mutations(self):
+        for path in RELEASE['descriptor_hashes']:
+            current = (ROOT / path).read_bytes()
+            for mutant in (current.replace(b'"0.4"', b'"0.5"', 1),
+                           current.replace(b'"layouts"', b'"changed_layouts"', 1)):
+                self.assertNotEqual(mutant, current)
+                with self.subTest(path=path), self.assertRaises(AssertionError):
+                    before_release_identity(path, mutant)
+
     def test_complete_inventory_and_unchanged_non_geometry_matrix(self):
         current = rows()
-        self.assertEqual(sum(map(len, current.values())), 17)
+        self.assertEqual(sum(map(len, current.values())), 14)
         for job, old_rows in OFFICIAL_BASELINE_ROWS.items():
+            old_rows = [row for row in old_rows if row['keyboard'] != 'phenom']
             self.assertEqual([row['output_name'] for row in current[job]],
                              [row['output_name'] for row in old_rows])
             for old, new in zip(old_rows, current[job]):
@@ -93,7 +146,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
 
     def test_every_role_resolves_exact_mask_without_protocol_or_hardware_changes(self):
         root = tomllib.loads((ROOT / 'rmk/Cargo.toml').read_text())['features']
-        for job, entries in rows().items():
+        for job, entries in geometry_rows().items():
             for old, row in zip(OFFICIAL_BASELINE_ROWS[job], entries):
                 manifest = tomllib.loads((ROOT / 'keyboards' / row['keyboard'] / 'Cargo.toml').read_text())
                 previous = BASELINE['manifests'][row['keyboard']]
@@ -130,10 +183,10 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
         expected_features['phenom'].insert(0, 'ergohaven_window_switching')
         self.assertEqual(PROFILE_BASELINE['additional_rmk_features'], expected_features)
 
-    def test_phenom_production_profiles_advertise_auto_after_manual_module_values(self):
-        expected = ['None', 'Encoder', 'Trackball', 'Touchpad', 'Auto']
+    def test_paused_manual_phenom_profiles_retain_module_editor_categories(self):
+        expected = ['None', 'Encoder', 'Trackball', 'Touchpad']
         profiles = []
-        for entries in rows().values():
+        for entries in geometry_rows().values():
             for row in entries:
                 if row['keyboard'] != 'phenom':
                     continue
@@ -143,18 +196,23 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
                                for group in descriptor(row)['settings'] for field in group['fields']
                                if field.get('qsid') in (149, 150)]
                     self.assertEqual(choices, [(149, expected), (150, expected)])
+                    fields = [field for group in descriptor(row)['settings'] for field in group['fields']
+                              if field.get('qsid') in (149, 150)]
+                    self.assertTrue(all(field['min'] == 1 for field in fields))
         self.assertCountEqual(profiles, ['phenom', 'phenom_mini', 'phenom_micro'])
 
     def test_descriptors_only_prepend_selector_and_reindex_conditions(self):
-        for job, entries in rows().items():
+        for job, entries in geometry_rows().items():
             for old, row in zip(OFFICIAL_BASELINE_ROWS[job], entries):
                 with self.subTest(profile=row['output_name']):
                     path = str(pathlib.Path('keyboards') / old['keyboard'] / old['vial_json'])
                     original_bytes = (ROOT / path).read_bytes()
                     # Reviewed product metadata evolves; the immutable geometry
                     # reference remains available and all current bytes stay pinned.
-                    digest = PROFILE_BASELINE['descriptor_hashes'].get(path, BASELINE['descriptors'][path])
-                    self.assertEqual(hashlib.sha256(original_bytes).hexdigest(), digest)
+                    digest = K04_BASELINE['descriptor_hashes'].get(path,
+                        PHENOM_BASELINE['descriptor_hashes'].get(
+                            path, PROFILE_BASELINE['descriptor_hashes'].get(path, BASELINE['descriptors'][path])))
+                    self.assertEqual(hashlib.sha256(before_release_identity(path)).hexdigest(), digest)
                     original = json.loads(original_bytes)
                     current = descriptor(row)
                     self.assertEqual(current['layouts'].get('labels', [None])[0], GEOMETRY)
@@ -185,7 +243,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
                     self.assertEqual(restored, original)
 
     def test_all_old_packed_options_and_visibility_are_identical_for_both_geometries(self):
-        for job, entries in rows().items():
+        for job, entries in geometry_rows().items():
             for old, row in zip(OFFICIAL_BASELINE_ROWS[job], entries):
                 original, current = descriptor(old), descriptor(row)
                 labels = original['layouts'].get('labels', [])
@@ -209,7 +267,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
                                              [visible(key, (geometry, *values)) for key in new_keys])
 
     def test_device_setting_option_references_keep_the_same_packed_bit(self):
-        for job, entries in rows().items():
+        for job, entries in geometry_rows().items():
             for old, row in zip(OFFICIAL_BASELINE_ROWS[job], entries):
                 original, current = descriptor(old), descriptor(row)
                 old_labels = original['layouts'].get('labels', [])
@@ -229,6 +287,58 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
         self.assertEqual(set(runtime['runtime_hashes']), set(BASELINE['runtime_hashes']))
         for path, digest in runtime['runtime_hashes'].items():
             self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest, path)
+
+    def test_accepted_phenom_successor_preserves_historical_descriptor_guards(self):
+        expected = {f'keyboards/phenom/{name}' for name in
+                    ('vial.json', 'vial_mini.json', 'vial_micro.json')}
+        self.assertEqual(PHENOM_BASELINE['source_commit'], '41e39aefcf11fd954ef7a3ccbf3a7ac07cec835c')
+        self.assertEqual(set(PHENOM_BASELINE['descriptor_hashes']), expected)
+        self.assertEqual(PHENOM_BASELINE['previous_descriptor_hashes'],
+                         {path: PROFILE_BASELINE['descriptor_hashes'][path] for path in expected})
+        for path, digest in PHENOM_BASELINE['descriptor_hashes'].items():
+            accepted = subprocess.check_output(['git', 'show', PHENOM_BASELINE['source_commit'] + ':' + path], cwd=ROOT)
+            self.assertEqual(hashlib.sha256(accepted).hexdigest(), digest, path)
+
+    def test_k04_followon_successor_is_exact_approved_descriptor_delta(self):
+        expected_paths = {str(path.relative_to(ROOT)) for path in
+                          (ROOT / 'keyboards/k04').glob('vial*.json')}
+        self.assertEqual(len(expected_paths), 12)
+        self.assertEqual(set(K04_BASELINE['descriptor_hashes']), expected_paths)
+        for path, digest in K04_BASELINE['descriptor_hashes'].items():
+            with self.subTest(path=path):
+                accepted = subprocess.check_output(
+                    ['git', 'show', K04_BASELINE['source_commit'] + ':' + path], cwd=ROOT)
+                self.assertEqual(hashlib.sha256(accepted).hexdigest(), digest)
+                self.assertEqual(before_release_identity(path), accepted)
+                old = json.loads(subprocess.check_output(
+                    ['git', 'show', K04_BASELINE['base_commit'] + ':' + path], cwd=ROOT))
+                expected = copy.deepcopy(old)
+                self.assertEqual(len(old['customKeycodes']), 60)
+                expected['customKeycodes'].extend([
+                    {'name': 'EH_L_NORMAL', 'shortName': 'Left\nNormal',
+                     'title': 'Set left pointing device to normal mode'},
+                    {'name': 'EH_NORMAL', 'shortName': 'Normal\nmode',
+                     'title': 'Set both pointing devices to normal mode'},
+                    {'name': 'EH_R_NORMAL', 'shortName': 'Right\nNormal',
+                     'title': 'Set right pointing device to normal mode'},
+                ])
+                removed = []
+                timeouts = []
+                for group in expected['settings']:
+                    removed.extend(field['qsid'] for field in group['fields']
+                                   if field['qsid'] in (325, 326))
+                    group['fields'] = [field for field in group['fields']
+                                       if field['qsid'] not in (325, 326)]
+                    for field in group['fields']:
+                        if field['qsid'] == 324:
+                            timeouts.append(field)
+                            self.assertEqual(len(field['variants']), 6 if 'qube' in path else 14)
+                            field['variants'].extend(f'{ms} ms' for ms in range(1750, 3001, 250))
+                self.assertEqual(removed, [325, 326])
+                self.assertEqual(len(timeouts), 1)
+                # Entire parsed payload: layouts/options, legacy custom indices,
+                # steps, threshold and every unrelated field remain unchanged.
+                self.assertEqual(json.loads(accepted), expected)
 
     def test_protocol_guards_remain_but_do_not_reject_rynk_geometry(self):
         for model in ('k03', 'op36', 'imperial44', 'velvet', 'k04'):
@@ -278,7 +388,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
             self.assertEqual(closure(manifest, shlex.join(arguments), root),
                              closure(manifest, prefix + row.get(field, ''), root), row['output_name'])
             seen.add((row['output_name'], role))
-        self.assertEqual(len(seen), 24)  # Ten standalone + two commands per seven Qube profiles.
+        self.assertEqual(len(seen), 21)  # Seven standalone + two commands per seven Qube profiles.
 
 
 if __name__ == '__main__':

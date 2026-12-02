@@ -1,6 +1,29 @@
 mod board;
+
+// The physical hand latch for this half: set at `chip_init` (before any compiled
+// hardware is initialized) and read wherever hand-dependent behaviour is needed.
+static IS_RIGHT: ::core::sync::atomic::AtomicU8 = ::core::sync::atomic::AtomicU8::new(0);
+
+#[inline]
+fn set_runtime_hand(right: bool) {
+    IS_RIGHT.store(right as u8, ::core::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline]
+fn runtime_is_right() -> bool {
+    IS_RIGHT.load(::core::sync::atomic::Ordering::Relaxed) != 0
+}
+
+/// Encoder id for this half — read at runtime (left half emits 0, right half emits 1)
+/// so ONE UF2 can serve both halves. Emitted by the codegen as
+/// `crate::runtime_encoder_id()` on `runtime_hand = true` builds; keep the signature stable.
+pub(crate) fn runtime_encoder_id() -> u8 {
+    runtime_is_right() as u8
+}
+
 #[path = "../../common/default_layer_names.rs"]
 mod default_layer_names;
+mod double_reset;
 mod layer_led;
 // The K:04 module sources, shared as they are. Phenom leaves their LED and
 // Qube parts unused, and does not declare their K:04-only features.
@@ -17,7 +40,7 @@ mod touchpad;
 #[path = "../../k04/src/trackball.rs"]
 mod trackball;
 
-const DEFAULT_LAYER_NAMES: [&str; 16] = default_layer_names::STANDARD_WITH_MOUSE;
+include!(concat!(env!("OUT_DIR"), "/layer_names_generated.rs"));
 
 mod role;
 
@@ -25,6 +48,17 @@ macro_rules! phenom {
     ($($side:tt)*) => {
         #[rmk::macros::rmk_central($($side)*)]
         mod keyboard {
+            #[Overwritten(chip_init)]
+            fn init_chip() {
+                let config = ::embassy_rp::config::Config::default();
+                let mut p = ::embassy_rp::init(config);
+                // Physical hand latch: GP29 high = left half, low = right half (the same
+                // pin the ergohaven QMK firmwares read via SPLIT_HAND_PIN).
+                let hand_pin = ::embassy_rp::gpio::Input::new(p.PIN_29, ::embassy_rp::gpio::Pull::None);
+                crate::set_runtime_hand(!hand_pin.is_high());
+                crate::double_reset::check();
+            }
+
             add_interrupt!(
                 I2C0_IRQ => ::embassy_rp::i2c::InterruptHandler<::embassy_rp::peripherals::I2C0>;
                 PIO0_IRQ_0 => ::embassy_rp::pio::InterruptHandler<::embassy_rp::peripherals::PIO0>;
@@ -51,11 +85,12 @@ macro_rules! phenom {
             async fn run() {
                 use ::rmk::core_traits::Runnable;
                 use ::embassy_futures::select::{select, Either};
-                let local = crate::role::matrix_config(crate::IS_RIGHT, ROW, COL);
-                let remote = crate::role::matrix_config(!crate::IS_RIGHT, ROW, COL);
+                let is_right = crate::runtime_is_right();
+                let remote = crate::role::matrix_config(!is_right, ROW, COL);
+                let offset = if is_right { (ROW / 2) as u8 } else { 0 };
                 let mut encoder = encoder_0;
                 use ::rmk::types::protocol::rynk::ergohaven::FirmwareTarget;
-                let host_service = host_service.with_firmware_target(if crate::IS_RIGHT {
+                let host_service = host_service.with_firmware_target(if is_right {
                     FirmwareTarget::Peripheral(0)
                 } else {
                     FirmwareTarget::Central
@@ -81,11 +116,12 @@ macro_rules! phenom {
                         config.frequency = 400_000;
                         let i2c = ::embassy_rp::i2c::I2c::new_async(p.I2C0, p.PIN_21, p.PIN_20, Irqs, config);
                         let (mut trackball, mut touchpad) = crate::modules(i2c,
-                            crate::board::TrackballPins::new(p.PIN_10, p.PIN_11, p.PIN_9), true);
+                            crate::board::TrackballPins::new(p.PIN_10, p.PIN_11, p.PIN_9), true, is_right);
                         ::rmk::join_all!(
                             usb.as_mut(),
-                            ::rmk::run_all!(matrix, encoder, storage, keyboard, pointing, broadcast,
+                            ::rmk::run_all!(encoder, storage, keyboard, pointing, broadcast,
                                 wpm, module_settings_sync, layer_led, trackball, touchpad, watchdog_runner),
+                            crate::run_primary_matrix(&mut matrix, offset),
                             ::rmk::split::central::run_peripheral_manager(0, uart0, remote),
                         ).await;
                         unreachable!();
@@ -97,7 +133,7 @@ macro_rules! phenom {
                 config.frequency = 400_000;
                 let i2c = ::embassy_rp::i2c::I2c::new_async(p.I2C0, p.PIN_21, p.PIN_20, Irqs, config);
                 let (mut trackball, mut touchpad) = crate::modules(i2c,
-                    crate::board::TrackballPins::new(p.PIN_10, p.PIN_11, p.PIN_9), false);
+                    crate::board::TrackballPins::new(p.PIN_10, p.PIN_11, p.PIN_9), false, is_right);
                 // Subscribe before the split service can publish its first status.
                 use ::rmk::event::{EventSubscriber, SubscribableEvent};
                 let mut peer_status = ::rmk::event::ConnectionStatusChangeEvent::subscriber();
@@ -117,7 +153,7 @@ macro_rules! phenom {
                 };
                 ::rmk::join_all!(
                     recovery,
-                    crate::run_peripheral_matrix(&mut matrix, local),
+                    crate::run_peripheral_matrix(&mut matrix),
                     ::rmk::run_all!(encoder, module_settings_sync, layer_led, trackball, touchpad, watchdog_runner),
                     ::rmk::split::peripheral::run_rmk_split_peripheral(uart0),
                 ).await;
@@ -126,8 +162,13 @@ macro_rules! phenom {
     };
 }
 
-fn modules(i2c: board::TouchpadI2c, pins: board::TrackballPins, primary: bool) -> (trackball::Trackball, touchpad::Touchpad) {
-    let (ball_id, touch_id) = role::module_ids(IS_RIGHT);
+fn modules(
+    i2c: board::TouchpadI2c,
+    pins: board::TrackballPins,
+    primary: bool,
+    is_right: bool,
+) -> (trackball::Trackball, touchpad::Touchpad) {
+    let (ball_id, touch_id) = role::module_ids(is_right);
     let sensor = trackball::new_trackball_from_pins(ball_id, pins);
     let ball = if primary {
         trackball::Trackball::new_central(sensor, ball_id)
@@ -137,13 +178,31 @@ fn modules(i2c: board::TouchpadI2c, pins: board::TrackballPins, primary: bool) -
     (ball, touchpad::Touchpad::new(touch_id, i2c))
 }
 
+/// Peripheral half: publish matrix events exactly as the matrix emits them —
+/// they are already local, and the USB-primary side adds the link offset.
 async fn run_peripheral_matrix<M: rmk::input_device::InputDevice<Event = rmk::event::KeyboardEvent>>(
-    matrix: &mut M, local: rmk::split::PeripheralMatrixConfig,
+    matrix: &mut M,
 ) -> ! {
     loop {
-        if let Some(event) = role::local_matrix_event(matrix.read_event().await, local) {
-            rmk::event::publish_event_async(event).await;
+        let event = matrix.read_event().await;
+        rmk::event::publish_event_async(event).await;
+        embassy_futures::yield_now().await;
+    }
+}
+
+/// USB-primary half: publish this half’s local (0..5) events with this half’s
+/// global row offset so the keyboard sees the full 10-row positional layout.
+async fn run_primary_matrix<M: rmk::input_device::InputDevice<Event = rmk::event::KeyboardEvent>>(
+    matrix: &mut M,
+    offset: u8,
+) -> ! {
+    loop {
+        let mut event = matrix.read_event().await;
+        if let ::rmk::event::KeyboardEventSource::Key(mut pos) = event.source {
+            pos.row = pos.row.saturating_add(offset);
+            event.source = ::rmk::event::KeyboardEventSource::Key(pos);
         }
+        rmk::event::publish_event_async(event).await;
         embassy_futures::yield_now().await;
     }
 }

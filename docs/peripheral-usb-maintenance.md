@@ -5,7 +5,7 @@ physical keys and enter its UF2 bootloader. It retains its fixed split role:
 plugging in USB does not make it a primary/central or add keyboard/mouse HID.
 The central or Qube dongle does not need to be connected for maintenance.
 
-This is an unreleased addition to Ergohaven Rynk wire revision **3**. Released
+This is an unreleased addition to Ergohaven Rynk wire revision **4**. Released
 v0.3.0 images use revision 2 and do not contain this service. Updating Entropy
 alone cannot add it to installed firmware: the first installation on a
 peripheral requires the existing BOOT/Reset procedure. A matching Entropy
@@ -22,23 +22,25 @@ implementation is tracked separately in
 | Velvet standalone | Right USB/BLE half | Left: `Peripheral(0)` |
 | K:03, Imperial44, OP36, Velvet Qube | Qube dongle | Left: `Peripheral(0)`, right: `Peripheral(1)` |
 
-`GetFirmwareTarget` (`0x7E60`) returns `Standalone`, `Central` or
+`GetFirmwareTarget` (`0x7E68`) returns `Standalone`, `Central` or
 `Peripheral(index)`. The index names the zero-based `[[split.peripheral]]`
 entry. The model UID, USB serial and target do not identify a pair of
 physical halves.
 
 Phenom, Mini and Micro can become primary over USB on either half. The
-normal Rynk service reports the directly connected image target
+normal Rynk service reports the directly connected physical half
 (`Central` on the left, `Peripheral(0)` on the right) and uses the normal
-keyboard unlock challenge. The maintenance-only service applies to the
-fixed-role peripherals in the table.
+keyboard unlock challenge. Both Phenom halves use the same universal UF2.
+The maintenance-only service applies to the fixed-role peripherals in the table.
 
-`GetErgohavenInfo` retains its existing payload. `FIRMWARE_TARGET` (bit 13)
+`GetErgohavenInfo` retains its existing payload. `FIRMWARE_TARGET` (bit 15)
 advertises the new query. `USB_MAINTENANCE` (bit 14) tells the host this interface
 serves maintenance only. Normal keyboard services advertise `FIRMWARE_TARGET`
-without `USB_MAINTENANCE`. Clients must negotiate revision 3 and inspect these
-capabilities before selecting the editor or updater UI. An app supporting only
-revision 2 must not treat a maintenance endpoint as a complete keyboard.
+without `USB_MAINTENANCE`. Clients must negotiate revision 4 and inspect these
+capabilities before selecting the editor or updater UI. Revision 4 leaves bit 13
+and `0x7E60` to application layouts. Older maintenance prototypes used those
+identifiers on revision 3, so clients must not assume all revision 3 boards
+implement maintenance.
 
 ## USB and commands
 
@@ -108,8 +110,6 @@ bootloaders, and requires USB hardware configuration.
 5. Repeat for the remaining components of the same firmware release. Keep the
    primary/dongle until last when the app's update guide needs it for backup.
 
-The updater needs an Entropy follow-up to implement this maintenance path and
-revision 3 negotiation. The existing draft's manual peripheral step remains
-necessary until that app work lands. This firmware PR does not perform a
-hardware update or establish USB enumeration, electrical behavior, physical
-unlock or a successful UF2 transfer on real devices.
+The updater also needs a revision 4 handshake and support for the firmware
+package it will install. In particular, updating a universal Phenom image
+requires using the same approved UF2 for each verified physical half.
