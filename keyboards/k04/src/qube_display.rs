@@ -481,7 +481,8 @@ where
         },
         ctx: RenderContext::default(),
         last_host_data: host_data,
-        last_layer_names_version: crate::layer_names::version(),
+        last_layer_names_version: crate::layer_names::version()
+            .wrapping_add(rmk::application_layout::names_generation()),
         last_render: Instant::from_ticks(0),
         pending: true,
         dirty: DirtyRegion::Full,
@@ -545,7 +546,7 @@ where
     }
 
     fn sync_layer_names(&mut self) {
-        let version = crate::layer_names::version();
+        let version = crate::layer_names::version().wrapping_add(rmk::application_layout::names_generation());
         if version != self.last_layer_names_version {
             self.last_layer_names_version = version;
             self.request_redraw_region(LAYER_DIRTY);
@@ -727,7 +728,7 @@ where
     ) -> UiEv {
         // Nested select — a bit verbose but no heap / macro dependency.
         // Prefer input events; depth is fine for status UI.
-        use embassy_futures::select::{select, select3, Either, Either3};
+        use embassy_futures::select::{Either, Either3, select, select3};
 
         match select3(
             select3(layer.next_event(), wpm.next_event(), led.next_event()),
@@ -882,7 +883,11 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
         let lp = battery_reading(ctx.peripheral_batteries.first().map(|b| b.0));
         let rp = battery_reading(ctx.peripheral_batteries.get(1).map(|b| b.0));
         let mut layer_name_buf = crate::layer_names::LayerNameString::new();
-        let name = if crate::layer_names::copy_layer_name(ctx.layer, &mut layer_name_buf) {
+        let mut application_name = [0u8; 22];
+        let application_len = rmk::application_layout::copy_layer_name(ctx.layer, &mut application_name);
+        let name = if let Some(len) = application_len {
+            core::str::from_utf8(&application_name[..len]).unwrap_or("")
+        } else if crate::layer_names::copy_layer_name(ctx.layer, &mut layer_name_buf) {
             layer_name_buf.as_str()
         } else {
             layer_name(ctx.layer)

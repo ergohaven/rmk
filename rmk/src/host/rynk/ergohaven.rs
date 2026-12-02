@@ -2,6 +2,13 @@
 //! to RMK's own table.
 
 use heapless::Vec;
+use rmk_types::action::{Action, KeyAction};
+use rmk_types::protocol::rynk::ergohaven::{
+    ApplicationLayoutEncoder, ApplicationLayoutKeys, ApplicationLayoutLayerName, ApplicationLayoutRevision,
+    ApplicationLayoutState, BeginApplicationLayout, CommitApplicationLayout, DeactivateApplicationLayout,
+    GetApplicationLayoutState, KeepaliveApplicationLayout, SetApplicationLayoutEncoder, SetApplicationLayoutKeys,
+    SetApplicationLayoutLayerName,
+};
 use rmk_types::protocol::rynk::ergohaven::{
     BatteryHalves, CommitWrites, ERGOHAVEN_RYNK_REVISION, ErgohavenInfo, GetBatteryHalves, GetBoardDefinition,
     GetErgohavenInfo, GetLayoutOption, GetSetting, GetSettingKeys, GetWriteStatus, HOST_DATA_TEXT_MAX_LEN,
@@ -63,13 +70,31 @@ impl RynkService<'_> {
             Cmd::GetBatteryHalves => serve::<GetBatteryHalves, _>(self, msg).await,
             Cmd::CommitWrites => serve::<CommitWrites, _>(self, msg).await,
             Cmd::GetWriteStatus => serve::<GetWriteStatus, _>(self, msg).await,
+            Cmd::GetApplicationLayoutState => serve::<GetApplicationLayoutState, _>(self, msg).await,
+            Cmd::BeginApplicationLayout => serve::<BeginApplicationLayout, _>(self, msg).await,
+            Cmd::SetApplicationLayoutKeys => serve::<SetApplicationLayoutKeys, _>(self, msg).await,
+            Cmd::SetApplicationLayoutEncoder => serve::<SetApplicationLayoutEncoder, _>(self, msg).await,
+            Cmd::SetApplicationLayoutLayerName => serve::<SetApplicationLayoutLayerName, _>(self, msg).await,
+            Cmd::CommitApplicationLayout => serve::<CommitApplicationLayout, _>(self, msg).await,
+            Cmd::KeepaliveApplicationLayout => serve::<KeepaliveApplicationLayout, _>(self, msg).await,
+            Cmd::DeactivateApplicationLayout => serve::<DeactivateApplicationLayout, _>(self, msg).await,
             _ => return None,
         })
     }
 
     /// The Ergohaven commands that persist, gated like RMK's own setters.
     pub(super) fn ergohaven_writes(cmd: Cmd) -> bool {
-        matches!(cmd, Cmd::SetLayoutOption | Cmd::SetSetting)
+        matches!(
+            cmd,
+            Cmd::SetLayoutOption
+                | Cmd::SetSetting
+                | Cmd::BeginApplicationLayout
+                | Cmd::SetApplicationLayoutKeys
+                | Cmd::SetApplicationLayoutEncoder
+                | Cmd::SetApplicationLayoutLayerName
+                | Cmd::CommitApplicationLayout
+                | Cmd::KeepaliveApplicationLayout
+        )
     }
 }
 
@@ -88,12 +113,150 @@ impl Handle<GetErgohavenInfo> for RynkService<'_> {
                 patch: version as u8,
             },
             keyboard_uid,
-            caps: CAPS | magic_caps(crate::magic::supported_keycodes()),
+            caps: CAPS
+                | magic_caps(crate::magic::supported_keycodes())
+                | if self.ctx.keymap.application_supported() {
+                    caps::APPLICATION_LAYOUTS
+                } else {
+                    0
+                },
             // FNV-1a: a cache key for the host, not a checksum.
             definition_hash: config.board_definition.iter().fold(0x811c_9dc5, |hash, &byte| {
                 (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
             }),
         })
+    }
+}
+
+impl RynkService<'_> {
+    fn check_application_action(&self, binding: KeyAction) -> Result<(), RynkError> {
+        super::handlers::validate_magic_binding(binding)?;
+        let (_, _, layers) = self.ctx.keymap_dimensions();
+        let valid_action = |action| match action {
+            Action::LayerOn(layer)
+            | Action::LayerOff(layer)
+            | Action::LayerToggle(layer)
+            | Action::DefaultLayer(layer)
+            | Action::LayerToggleOnly(layer)
+            | Action::OneShotLayer(layer)
+            | Action::PersistentDefaultLayer(layer)
+            | Action::LayerOnWithModifier(layer, _) => (layer as usize) < layers,
+            _ => true,
+        };
+        let valid = match binding {
+            KeyAction::Single(action) | KeyAction::Tap(action) => valid_action(action),
+            KeyAction::TapHold(tap, hold, _) => valid_action(tap) && valid_action(hold),
+            KeyAction::Morse(index) => (index as usize) < self.ctx.morses_len(),
+            _ => true,
+        };
+        valid.then_some(()).ok_or(RynkError::Invalid)
+    }
+}
+
+impl Handle<GetApplicationLayoutState> for RynkService<'_> {
+    async fn handle(&self, _: ()) -> Result<ApplicationLayoutState, RynkError> {
+        if !self.ctx.keymap.application_supported() {
+            return Err(RynkError::Invalid);
+        }
+        let (rows, cols, layers) = self.ctx.keymap_dimensions();
+        let encoders = self.ctx.num_encoders();
+        self.ctx.keymap.with_application(|profile| {
+            profile.expire();
+            Ok(ApplicationLayoutState {
+                active: profile.live(),
+                revision: profile.revision,
+                rows: rows as u8,
+                cols: cols as u8,
+                layers: layers as u8,
+                encoders: encoders as u8,
+            })
+        })
+    }
+}
+impl Handle<BeginApplicationLayout> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutRevision) -> Result<(), RynkError> {
+        if !self.ctx.keymap.application_supported() {
+            return Err(RynkError::Invalid);
+        }
+        self.ctx
+            .keymap
+            .with_application(|profile| profile.begin(request.revision));
+        Ok(())
+    }
+}
+impl Handle<SetApplicationLayoutKeys> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutKeys) -> Result<(), RynkError> {
+        for &action in &request.actions {
+            self.check_application_action(action)?;
+        }
+        self.ctx.keymap.with_application(|profile| {
+            let start = request.start as usize;
+            let end = start + request.actions.len();
+            if request.actions.is_empty() || end > profile.staging_keys.len() {
+                return Err(RynkError::Invalid);
+            }
+            profile.check_staging(request.revision)?;
+            profile.staging_keys[start..end].copy_from_slice(&request.actions);
+            profile.key_coverage[start..end].fill(true);
+            Ok(())
+        })
+    }
+}
+impl Handle<SetApplicationLayoutEncoder> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutEncoder) -> Result<(), RynkError> {
+        let (_, _, layers) = self.ctx.keymap_dimensions();
+        let encoders = self.ctx.num_encoders();
+        if request.layer as usize >= layers || request.encoder_id as usize >= encoders {
+            return Err(RynkError::Invalid);
+        }
+        self.check_application_action(request.action.clockwise)?;
+        self.check_application_action(request.action.counter_clockwise)?;
+        self.ctx.keymap.with_application(|profile| {
+            profile.check_staging(request.revision)?;
+            let index = request.layer as usize * encoders + request.encoder_id as usize;
+            profile.staging_encoders[index] = request.action;
+            profile.encoder_coverage[index] = true;
+            Ok(())
+        })
+    }
+}
+impl Handle<SetApplicationLayoutLayerName> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutLayerName) -> Result<(), RynkError> {
+        if core::str::from_utf8(&request.name).is_err() || request.name.contains(&0) {
+            return Err(RynkError::Invalid);
+        }
+        self.ctx.keymap.with_application(|profile| {
+            if request.layer as usize >= profile.names.len() {
+                return Err(RynkError::Invalid);
+            }
+            profile.check_staging(request.revision)?;
+            let index = request.layer as usize;
+            profile.names[index].fill(0);
+            profile.names[index][..request.name.len()].copy_from_slice(&request.name);
+            profile.name_lengths[index] = request.name.len() as u8;
+            profile.name_coverage[request.layer as usize] = true;
+            Ok(())
+        })
+    }
+}
+impl Handle<CommitApplicationLayout> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutRevision) -> Result<(), RynkError> {
+        self.ctx
+            .keymap
+            .with_application(|profile| profile.commit(request.revision))
+    }
+}
+impl Handle<KeepaliveApplicationLayout> for RynkService<'_> {
+    async fn handle(&self, request: ApplicationLayoutRevision) -> Result<(), RynkError> {
+        self.ctx
+            .keymap
+            .with_application(|profile| profile.keepalive(request.revision))
+    }
+}
+impl Handle<DeactivateApplicationLayout> for RynkService<'_> {
+    async fn handle(&self, _: ()) -> Result<(), RynkError> {
+        self.ctx.keymap.with_application(|profile| profile.deactivate());
+        Ok(())
     }
 }
 

@@ -210,6 +210,10 @@ impl<'a> RynkService<'a> {
                     // Hosts never send topic-range cmds; drop without a reply.
                     warn!("Rynk: dropping topic-range request {:?}", cmd);
                 } else {
+                    #[cfg(feature = "ergohaven_rynk")]
+                    if !handshaked && cmd == Cmd::GetCapabilities {
+                        self.ctx.keymap.with_application(|profile| profile.deactivate());
+                    }
                     let served = self.dispatch(locker, &mut msg).await;
                     // The version handshake completes on GetCapabilities.
                     handshaked |= cmd == Cmd::GetCapabilities;

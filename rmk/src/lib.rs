@@ -57,6 +57,9 @@ compile_error!("feature `dfu_lock` requires the `_dfu` feature — enable `dfu_r
 // Re-export self as ::rmk for macro-generated code to work both inside and outside the crate
 extern crate self as rmk;
 
+#[cfg(feature = "ergohaven_rynk")]
+pub mod application_layout;
+
 // TODO: re-export to `constants`?
 pub(crate) use rmk_types::constants::*;
 
