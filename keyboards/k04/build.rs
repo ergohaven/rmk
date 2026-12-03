@@ -3,6 +3,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "../common/qube_profiles.rs"]
+mod qube_profiles;
 use const_gen::*;
 use xz2::read::XzEncoder;
 
@@ -46,6 +48,21 @@ fn main() {
     let product_id = generate_vial_config(&vial_path);
     validate_keyboard_product_id(&keyboard_path, product_id);
     validate_topology_feature(product_id);
+    println!("cargo:rerun-if-changed=../common/qube_profiles.rs");
+    println!("cargo:rustc-check-cfg=cfg(qube_static_keymap)");
+    println!("cargo:rustc-check-cfg=cfg(qube_k04_screen)");
+    if env::var_os("CARGO_FEATURE_QUBE").is_some() {
+        let profile = qube_profiles::lookup(product_id).expect("Qube profile");
+        if profile.screen.unicode { println!("cargo:rustc-cfg=qube_k04_screen"); }
+        if profile.static_keymap { println!("cargo:rustc-cfg=qube_static_keymap"); }
+        // Placement is independent of the Mini/Micro-only factory transform.
+        if profile.remove_adjust_outputs {
+            let source = fs::read_to_string(&keyboard_path).unwrap();
+            let generated = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("keyboard_qube_adjust.toml");
+            fs::write(&generated, qube_small_factory_layout(&source)).unwrap();
+            println!("cargo:rustc-env=KEYBOARD_TOML_PATH={}", generated.display());
+        }
+    }
     validate_vial_firmware_version(
         &vial_path,
         if is_standalone(product_id) {
@@ -84,6 +101,17 @@ fn main() {
     println!("cargo:rustc-link-arg=-Tlink.x");
     println!("cargo:rustc-link-arg=-Tdefmt.x");
     println!("cargo:rustc-linker=flip-link");
+}
+
+fn qube_small_factory_layout(source: &str) -> String {
+    let mut layers = source.split("[[keymap.layer]]").map(str::to_owned).collect::<Vec<_>>();
+    let adjust = &mut layers[4]; // Prefix, then Base/Num/Symbols/Adjust.
+    assert!(adjust.contains("name = \"Adjust\""));
+    for action in ["User37", "User38", "User39"] {
+        assert_eq!(adjust.matches(action).count(), 1);
+        *adjust = adjust.replace(action, "No");
+    }
+    layers.join("[[keymap.layer]]")
 }
 
 fn configured_path(variable: &str, default: &str) -> PathBuf {

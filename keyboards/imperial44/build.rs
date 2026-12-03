@@ -1,3 +1,5 @@
+#[path = "../common/factory_layout.rs"]
+mod factory_layout;
 use const_gen::*;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -38,6 +40,7 @@ fn main() {
     generate_vial_config();
 
     let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    factory_layout::standalone(out);
     File::create(out.join("memory.x"))
         .unwrap()
         .write_all(include_bytes!("memory.x"))

@@ -83,6 +83,9 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                     self_activated: false,
                     deadline: None,
                     overlap_warned: false,
+                    qube_policy: false,
+                    pending_travel: 0,
+                    last_pending_motion_ms: 0,
                 })
                 .is_err()
             {
@@ -110,6 +113,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 entry.self_activated = false;
                 entry.deadline = None;
                 entry.overlap_warned = false;
+                entry.pending_travel = 0;
             }
         }
     }
@@ -123,7 +127,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         if !self.entries[idx].enabled {
             return;
         }
-        if !is_cursor_motion(&event, self.entries[idx].config.threshold) {
+        if !motion_arms(&mut self.entries[idx], &event, Instant::now()) {
             return;
         }
         let target_layer = self.entries[idx].config.target_layer;
@@ -161,7 +165,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         if !event.keyboard_event.pressed || !self.any_action_event_configured {
             return;
         }
-        if !self.entries.iter().any(|e| e.self_activated) {
+        if !self.entries.iter().any(|e| e.self_activated || e.qube_policy) {
             return;
         }
         for layer in keypress_step(&mut self.entries, event.action, Instant::now()) {
@@ -188,6 +192,8 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         if let Some(previous_layer) = runtime_config_step(&mut self.entries, idx, event, Instant::now()) {
             self.keymap.deactivate_layer_if_active(previous_layer);
         }
+        self.any_action_event_configured = self.entries.iter().any(|e|
+            e.qube_policy || e.config.deactivate_on_key || e.config.reset_timeout_on_key);
     }
 }
 
@@ -206,6 +212,9 @@ struct EntryState {
     /// Whether we have already warned about the entry's layer overlapping a
     /// manually-activated layer.
     overlap_warned: bool,
+    qube_policy: bool,
+    pending_travel: u32,
+    last_pending_motion_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -241,6 +250,12 @@ impl Runnable for AutoMouseLayerRunner<'_, '_> {
         );
         let mut action_sub = self.any_action_event_configured.then(ActionEvent::subscriber);
         loop {
+            // Runtime settings arrive after startup. Subscribe before processing
+            // subsequent actions; the Qube board reserves this fourth subscriber.
+            if self.any_action_event_configured && action_sub.is_none() {
+                assert!(crate::ACTION_EVENT_SUB_SIZE != 0);
+                action_sub = Some(ActionEvent::subscriber());
+            }
             let action_fut = async {
                 match action_sub.as_mut() {
                     Some(action_sub) => action_sub.next_event().await,
@@ -290,7 +305,15 @@ fn runtime_config_step(
     entry.enabled = event.enabled;
     entry.config.target_layer = event.target_layer;
     entry.config.timeout = timeout;
-    entry.config.threshold = event.threshold.max(1);
+    let policy_changed = entry.qube_policy != event.qube_deactivate_on_key.is_some()
+        || entry.config.threshold != event.threshold;
+    entry.qube_policy = event.qube_deactivate_on_key.is_some();
+    if let Some(deactivate) = event.qube_deactivate_on_key {
+        entry.config.deactivate_on_key = deactivate;
+    }
+    // Runtime events carry sensor counts, not the persisted UI scale.
+    entry.config.threshold = if entry.qube_policy { event.threshold.min(255) } else { event.threshold.max(1) };
+    if target_changed || !event.enabled || policy_changed { entry.pending_travel = 0; }
     if entry.self_activated {
         entry.deadline = Some(now + timeout);
     }
@@ -371,6 +394,9 @@ fn pointing_step(entries: &mut [EntryState], idx: usize, now: Instant, activated
 fn keypress_step(entries: &mut [EntryState], action: Action, now: Instant) -> Vec<u8, AUTO_MOUSE_LAYER_MAX_NUM> {
     let mut released: Vec<u8, AUTO_MOUSE_LAYER_MAX_NUM> = Vec::new();
     for i in 0..entries.len() {
+        if entries[i].qube_policy && entries[i].config.deactivate_on_key && qube_action_deactivates(action) {
+            entries[i].pending_travel = 0;
+        }
         if !entries[i].self_activated {
             continue;
         }
@@ -378,7 +404,7 @@ fn keypress_step(entries: &mut [EntryState], action: Action, now: Instant) -> Ve
         // Classify: does this key press cause deactivation for this entry?
         // Only meaningful when `deactivate_on_key` is set.
         let causes_deactivation = cfg.deactivate_on_key
-            && match action {
+            && if entries[i].qube_policy { qube_action_deactivates(action) } else { match action {
                 // The repeated keycode is unknown here; treat as unclassifiable
                 // so a repeated mouse key is not misclassified as non-mouse.
                 Action::Key(KeyCode::Hid(HidKeyCode::Again)) => false,
@@ -412,7 +438,7 @@ fn keypress_step(entries: &mut [EntryState], action: Action, now: Instant) -> Ve
                 // Unclassifiable (layer switches, macros, Again/Repeat, GraveEscape, ...):
                 // leave the layer intact; the timeout path handles it.
                 _ => false,
-            };
+            } };
         if causes_deactivation {
             entries[i].self_activated = false;
             entries[i].deadline = None;
@@ -445,6 +471,46 @@ fn extend_deadline(entry: &mut EntryState, now: Instant, timeout: Duration) {
 /// also ignored here: their `value` reports the current position rather than a
 /// delta, so a stick held off-centre would keep the layer pinned on forever.
 /// Absolute pointing devices need to be converted to relative deltas upstream.
+/// Qube-only accumulated relative ball travel; no second layer timer.
+fn motion_arms(entry: &mut EntryState, event: &PointingEvent, now: Instant) -> bool {
+    if !entry.qube_policy { return is_cursor_motion(event, entry.config.threshold); }
+    let now_ms = now.as_millis();
+    // Expire before returning on an idle report. Idle polls never renew travel.
+    if now_ms.wrapping_sub(entry.last_pending_motion_ms) > entry.config.timeout.as_millis() {
+        entry.pending_travel = 0;
+    }
+    let travel = event.axes.iter().filter(|axis|
+        matches!(axis.typ, crate::event::AxisValType::Rel)
+            && matches!(axis.axis, crate::event::Axis::X | crate::event::Axis::Y))
+        .fold(0u32, |sum, axis| sum.saturating_add(u32::from(axis.value.unsigned_abs())));
+    if travel == 0 { return false; }
+    if entry.self_activated { return true; }
+    entry.last_pending_motion_ms = now_ms;
+    entry.pending_travel = entry.pending_travel.saturating_add(travel);
+    if entry.pending_travel < u32::from(entry.config.threshold) { return false; }
+    entry.pending_travel = 0;
+    true
+}
+
+fn qube_action_deactivates(action: Action) -> bool {
+    match action {
+        // The repeated keycode is unknown here; treat as unclassifiable so a
+        // repeated mouse key is not misclassified as non-mouse.
+        Action::Key(KeyCode::Hid(HidKeyCode::Again)) => false,
+        Action::Modifier(_) | Action::KeyWithModifier(HidKeyCode::No, _) => false,
+        Action::Key(KeyCode::Hid(hid)) | Action::KeyWithModifier(hid, _) | Action::OneShotKey(hid) => {
+            !hid.is_mouse_key() && !hid.is_modifier()
+        }
+        Action::Key(_) => true,
+        // An unbound key is a real press that does nothing, so it tears the
+        // layer down like any other non-mouse key.
+        Action::No => true,
+        // Unclassifiable (layer switches, macros, pointer-mode user keys, ...):
+        // leave the layer intact; the timeout path handles it.
+        _ => false,
+    }
+}
+
 fn is_cursor_motion(event: &PointingEvent, threshold: u16) -> bool {
     event.has_relative_xy_motion(threshold)
 }
@@ -493,6 +559,9 @@ mod tests {
             self_activated: false,
             deadline: None,
             overlap_warned: false,
+            qube_policy: false,
+            pending_travel: 0,
+            last_pending_motion_ms: 0,
         }
     }
 
@@ -631,6 +700,7 @@ mod tests {
             target_layer,
             timeout_ms,
             threshold,
+            qube_deactivate_on_key: None,
         }
     }
 

@@ -21,6 +21,12 @@ const SETTING_KEYS: [u16; 35] = [
     121, 127, 128, 129, 131, 135, 138, 139, 141, 142, 143, 144, 145, 146, 148, 200, 201, 202, 203, 204, 205, 206, 207,
     208, 209, 210, 211, 212, 213, 214, 215, 324, 328, 330, 334,
 ];
+#[cfg(feature = "qube")]
+const QUBE_SETTING_KEYS: [u16; 37] = [
+    121,127,128,129,131,135,138,139,141,142,143,144,145,146,148,
+    200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,
+    324,328,330,334,335,339,
+];
 const STORAGE_OFFSET: usize = crate::layer_names::SERIALIZED_LEN;
 const SERIALIZED_LEN: usize = STORAGE_OFFSET + SETTINGS_STORAGE_LEN;
 const _: () = assert!(SERIALIZED_LEN <= 224);
@@ -30,7 +36,10 @@ static SETTINGS: [AtomicU8; SETTINGS_STORAGE_LEN] = [const { AtomicU8::new(0) };
 
 pub const fn vial_device_settings() -> VialDeviceSettings<'static> {
     VialDeviceSettings {
-        setting_keys: &SETTING_KEYS,
+        setting_keys: {
+            #[cfg(feature = "qube")] { &QUBE_SETTING_KEYS }
+            #[cfg(not(feature = "qube"))] { &SETTING_KEYS }
+        },
         get_setting,
         set_setting,
         serialize,
@@ -55,15 +64,19 @@ fn get_setting(qsid: u16, out: &mut [u8]) -> Option<usize> {
         139 => flag(FLAG_ACCELERATION) as u8,
         141 => flag(FLAG_STICKY) as u8,
         142 => auto_flag(0) as u8,
-        143 => setting(IDX_AUTO_LAYER),
+        143 => if cfg!(feature = "qube") { setting(IDX_AUTO_LAYER) & 15 } else { setting(IDX_AUTO_LAYER) },
         144 => auto_flag(1) as u8,
         145 => auto_flag(2) as u8,
         146 => auto_flag(3) as u8,
         148 => flag(FLAG_INVERT_TEXT_Y) as u8,
-        324 => setting(IDX_AUTO_LAYER_TIMEOUT).min(5),
+        324 => if cfg!(feature = "qube") { (setting(IDX_AUTO_LAYER_TIMEOUT) & 31).min(crate::velvet_pointing::timeout_max()) } else { setting(IDX_AUTO_LAYER_TIMEOUT).min(5) },
         328 => flag(FLAG_INVERT_SCROLL_X) as u8,
         330 => flag(FLAG_INVERT_TEXT_X) as u8,
         334 => (!flag(FLAG_TRACKBALL_DISABLED)) as u8,
+        #[cfg(feature = "qube")]
+        335 => crate::velvet_pointing::auto_layer_controls(&settings_packet()).1 as u8,
+        #[cfg(feature = "qube")]
+        339 => crate::velvet_pointing::auto_layer_controls(&settings_packet()).0,
         _ => return None,
     };
     Some(1)
@@ -92,10 +105,19 @@ fn set_setting(qsid: u16, value: &[u8]) -> bool {
         145 => set_auto_flag(2, value != 0),
         146 => set_auto_flag(3, value != 0),
         148 => set_flag(FLAG_INVERT_TEXT_Y, value != 0),
-        324 => set_byte(IDX_AUTO_LAYER_TIMEOUT, value.min(5)),
+        324 => set_byte(IDX_AUTO_LAYER_TIMEOUT, value.min(crate::velvet_pointing::timeout_max())),
         328 => set_flag(FLAG_INVERT_SCROLL_X, value != 0),
         330 => set_flag(FLAG_INVERT_TEXT_X, value != 0),
         334 => set_flag(FLAG_TRACKBALL_DISABLED, value == 0),
+        #[cfg(feature = "qube")]
+        335 | 339 => {
+            let mut packet = settings_packet();
+            let (threshold, deactivate) = crate::velvet_pointing::auto_layer_controls(&packet);
+            crate::velvet_pointing::encode_auto_layer(&mut packet,
+                if qsid == 339 { value.min(100) } else { threshold },
+                if qsid == 335 { value != 0 } else { deactivate });
+            store_packet(&packet);
+        }
         _ => return false,
     }
     publish_settings();
@@ -172,7 +194,15 @@ fn setting(index: usize) -> u8 {
 
 fn set_byte(index: usize, value: u8) {
     ensure_initialized();
-    SETTINGS[index].store(value, Ordering::Relaxed);
+    if cfg!(feature = "qube") && matches!(index, IDX_AUTO_LAYER | IDX_AUTO_LAYER_TIMEOUT) {
+        let mut packet = settings_packet();
+        let (threshold, deactivate) = crate::velvet_pointing::auto_layer_controls(&packet);
+        packet[index] = value;
+        crate::velvet_pointing::encode_auto_layer(&mut packet, threshold, deactivate);
+        store_packet(&packet);
+    } else {
+        SETTINGS[index].store(value, Ordering::Relaxed);
+    }
 }
 
 fn flag(mask: u8) -> bool {

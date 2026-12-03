@@ -53,17 +53,41 @@ const SETTING_KEYS: [u16; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 
     keys
 };
 
+#[cfg(feature = "qube")]
+#[path = "../../common/qube_display_settings.rs"]
+pub(crate) mod qube_display_settings;
+#[cfg(feature = "qube")]
+#[allow(dead_code)]
+#[path = "../../common/qube_profiles.rs"]
+mod profiles;
+#[cfg(feature = "qube")]
+const DISPLAY_DEFAULTS: [u8; 3] = profiles::K04_SCREEN.default_settings;
+#[cfg(not(feature = "qube"))]
+const DISPLAY_DEFAULTS: [u8; 3] = [100, 0, 1];
+#[cfg(feature = "qube")]
+pub(crate) static DISPLAY: qube_display_settings::DisplaySettings =
+    qube_display_settings::DisplaySettings::new(DISPLAY_DEFAULTS);
+
+// Shared layer-name storage is also used by non-Qube boards. Keep their
+// dormant legacy state without linking the Qube event/PWM policy into halves.
+#[cfg(not(feature = "qube"))]
 static DISPLAY_SETTINGS: [AtomicU8; 3] = [AtomicU8::new(100), AtomicU8::new(0), AtomicU8::new(1)];
 
 #[cfg(feature = "qube")]
-pub fn qube_display_settings() -> [u8; 3] {
-    core::array::from_fn(|i| DISPLAY_SETTINGS[i].load(Ordering::Relaxed))
-}
+pub async fn wait_backlight_changed() { DISPLAY.wait_backlight_changed().await; }
+#[cfg(feature = "qube")]
+pub async fn wait_display_changed() { DISPLAY.wait_display_changed().await; }
+#[cfg(feature = "qube")]
+pub fn qube_display_settings() -> [u8; 3] { DISPLAY.snapshot() }
 
 fn set_display_setting(qsid: u16, value: u8) {
-    let index = usize::from(qsid - 336);
-    let max = if index == 0 { 100 } else { 1 };
-    DISPLAY_SETTINGS[index].store(value.min(max), Ordering::Relaxed);
+    #[cfg(feature = "qube")]
+    { DISPLAY.set(qsid, &[value]); }
+    #[cfg(not(feature = "qube"))]
+    {
+        let index = usize::from(qsid - 336);
+        DISPLAY_SETTINGS[index].store(value.min(if index == 0 { 100 } else { 1 }), Ordering::Relaxed);
+    }
 }
 
 const MODULE_SETTINGS_VERSION: u8 = if cfg!(feature = "standalone") { 10 } else { 9 };
@@ -361,20 +385,21 @@ fn serialize() -> VialDeviceSettingsData {
         pos += copy_len;
     }
     data.len = pos as u8;
-    if cfg!(feature = "qube") {
+    #[cfg(feature = "qube")]
+    {
         data.data[1] = QUBE_DISPLAY_STORAGE_VERSION;
         // The last palette byte uses bit 0; encoder-step nibbles use bits 0..2.
         // Store dongle-only settings in that padding, without shrinking layer names.
-        data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY_SETTINGS[0].load(Ordering::Relaxed) << 1;
+        data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY.snapshot()[0] << 1;
         data.data[MODULE_STORAGE_OFFSET + 32] |=
-            (DISPLAY_SETTINGS[1].load(Ordering::Relaxed) << 3) | (DISPLAY_SETTINGS[2].load(Ordering::Relaxed) << 7);
+            (DISPLAY.snapshot()[1] << 3) | (DISPLAY.snapshot()[2] << 7);
     }
     data
 }
 
 fn deserialize(bytes: &[u8]) {
-    for (setting, default) in DISPLAY_SETTINGS.iter().zip([100, 0, 1]) {
-        setting.store(default, Ordering::Relaxed);
+    for (index, default) in DISPLAY_DEFAULTS.into_iter().enumerate() {
+        set_display_setting(336 + index as u16, default);
     }
     if bytes.first() == Some(&STORAGE_MARKER) {
         let profile = match bytes.get(1).copied() {
@@ -573,6 +598,8 @@ fn layer_index(qsid: u16) -> Option<usize> {
 }
 
 fn module_get_setting(qsid: u16, out: &mut [u8]) -> Option<usize> {
+    #[cfg(feature = "qube")]
+    if (336..=338).contains(&qsid) { return DISPLAY.get(qsid, out); }
     let value = module_qsid_value(qsid)?;
     let width = module_qsid_width(qsid)?;
     if out.len() < width {
@@ -749,7 +776,8 @@ fn module_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
 
 fn module_qsid_value(qsid: u16) -> Option<u8> {
     Some(match qsid {
-        336..=338 if cfg!(feature = "qube") => DISPLAY_SETTINGS[usize::from(qsid - 336)].load(Ordering::Relaxed),
+        #[cfg(feature = "qube")]
+        336..=338 => DISPLAY.snapshot()[usize::from(qsid - 336)],
         120 => module_byte(IDX_LEFT_BALL_DPI),
         121 => module_byte(IDX_RIGHT_BALL_DPI),
         122 => module_byte(IDX_LEFT_TOUCH_DPI),

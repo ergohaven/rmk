@@ -11,8 +11,11 @@ mod default_layer_names;
 #[path = "../../common/layer_names.rs"]
 mod layer_names;
 mod qube_display;
+mod qube_settings;
 #[cfg(classic_encoder_settings)]
-#[path = "../../common/encoder_device_settings.rs"]
+#[cfg_attr(k03_qube_global, path = "k03_encoder_settings.rs")]
+#[cfg_attr(imperial_qube_global, path = "imperial_encoder_settings.rs")]
+#[cfg_attr(not(any(k03_qube_global, imperial_qube_global)), path = "../../common/encoder_device_settings.rs")]
 mod encoder_device_settings;
 #[cfg(velvet_pointing)]
 #[path = "../../common/velvet_device_settings.rs"]
@@ -41,7 +44,7 @@ mod keyboard_central {
     #[register_processor]
     fn display_processor() -> crate::qube_display::DongleScreen<Irqs> {
         crate::qube_display::create_processor(
-            p.SPI2, p.P1_11, p.P1_10, p.P1_13, p.P0_28, p.P0_03, p.P0_02, Irqs,
+            p.SPI2, p.P1_11, p.P1_10, p.P1_13, p.P0_28, p.P0_03, p.P0_02, p.PWM0, Irqs,
         )
     }
 

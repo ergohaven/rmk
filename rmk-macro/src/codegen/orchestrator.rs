@@ -591,12 +591,29 @@ pub(crate) fn expand_keymap_and_storage(
 
     let total_num_encoders = keymap.num_encoder;
 
+    // Qube placement policy comes from the shared model profile. Constructor
+    // selection remains based on the resolved encoder count, including zero.
     let keymap_data_init = if total_num_encoders == 0 {
         quote! {
+            #[cfg(qube_static_keymap)]
+            static QUBE_KEYMAP_DATA: ::static_cell::ConstStaticCell<::rmk::KeymapData<ROW, COL, NUM_LAYER, NUM_ENCODER>> =
+                ::static_cell::ConstStaticCell::new(::rmk::KeymapData::new(get_default_keymap()));
+            #[cfg(qube_static_keymap)]
+            let mut keymap_data = QUBE_KEYMAP_DATA.take();
+            #[cfg(not(qube_static_keymap))]
             let mut keymap_data = ::rmk::KeymapData::new(get_default_keymap());
         }
     } else {
         quote! {
+            #[cfg(qube_static_keymap)]
+            static QUBE_KEYMAP_DATA: ::static_cell::ConstStaticCell<::rmk::KeymapData<ROW, COL, NUM_LAYER, NUM_ENCODER>> =
+                ::static_cell::ConstStaticCell::new(::rmk::KeymapData::new_with_encoder(
+                    get_default_keymap(),
+                    get_default_encoder_map(),
+                ));
+            #[cfg(qube_static_keymap)]
+            let mut keymap_data = QUBE_KEYMAP_DATA.take();
+            #[cfg(not(qube_static_keymap))]
             let mut keymap_data = ::rmk::KeymapData::new_with_encoder(
                 get_default_keymap(),
                 get_default_encoder_map(),
