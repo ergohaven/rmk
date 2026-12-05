@@ -5,15 +5,12 @@ use heapless::Vec;
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::protocol::rynk::ergohaven::{
     ApplicationLayoutEncoder, ApplicationLayoutKeys, ApplicationLayoutLayerName, ApplicationLayoutRevision,
-    ApplicationLayoutState, BeginApplicationLayout, CommitApplicationLayout, DeactivateApplicationLayout,
-    GetApplicationLayoutState, KeepaliveApplicationLayout, SetApplicationLayoutEncoder, SetApplicationLayoutKeys,
-    SetApplicationLayoutLayerName,
-};
-use rmk_types::protocol::rynk::ergohaven::{
-    BatteryHalves, CommitWrites, ERGOHAVEN_RYNK_REVISION, ErgohavenInfo, GetBatteryHalves, GetBoardDefinition,
-    GetErgohavenInfo, GetLayoutOption, GetSetting, GetSettingKeys, GetWriteStatus, HOST_DATA_TEXT_MAX_LEN,
-    HostDataUpdate, SetHostData, SetLayoutOption, SetSetting, SetSettingRequest, SettingKeysPage, SettingValue,
-    WriteStatus, caps,
+    ApplicationLayoutState, BatteryHalves, BeginApplicationLayout, CommitApplicationLayout, CommitWrites,
+    DeactivateApplicationLayout, ERGOHAVEN_RYNK_REVISION, ErgohavenInfo, GetApplicationLayoutState, GetBatteryHalves,
+    GetBoardDefinition, GetErgohavenInfo, GetLayoutOption, GetSetting, GetSettingKeys, GetWriteStatus,
+    HOST_DATA_TEXT_MAX_LEN, HostDataUpdate, KeepaliveApplicationLayout, SetApplicationLayoutEncoder,
+    SetApplicationLayoutKeys, SetApplicationLayoutLayerName, SetHostData, SetLayoutOption, SetSetting,
+    SetSettingRequest, SettingKeysPage, SettingValue, WriteStatus, caps,
 };
 use rmk_types::protocol::rynk::{Cmd, FirmwareVersion, LayoutChunk, RYNK_BLE_CHUNK_SIZE, RynkError, RynkMessage};
 

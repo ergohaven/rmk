@@ -1,8 +1,11 @@
-use const_gen::*;
+#[path = "../common/factory_layout.rs"]
+mod factory_layout;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
+
+use const_gen::*;
 use xz2::read::XzEncoder;
 
 fn main() {
@@ -37,6 +40,7 @@ fn main() {
     generate_vial_config();
 
     let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    factory_layout::standalone(out);
     File::create(out.join("memory.x"))
         .unwrap()
         .write_all(include_bytes!("memory.x"))

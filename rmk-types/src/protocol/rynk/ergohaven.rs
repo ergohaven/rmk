@@ -9,7 +9,6 @@
 //! keeps while reshaping payloads: hosts accept known revisions, and a test
 //! fails whenever a wire snapshot changes without a new revision.
 
-use crate::action::{EncoderAction, KeyAction};
 use heapless::Vec;
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
@@ -20,6 +19,7 @@ use super::RynkError;
 use super::command::EndpointMeta;
 use super::command::{Cmd, Endpoint, assert_unique, endpoints};
 use super::{FirmwareVersion, LayoutChunk};
+use crate::action::{EncoderAction, KeyAction};
 
 /// The Rynk wire this build speaks, upstream and Ergohaven commands together.
 /// Bump it whenever [`ERGOHAVEN_RYNK_WIRE_HASH`] changes.

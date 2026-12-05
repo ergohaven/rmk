@@ -60,9 +60,12 @@ pub fn rmk_central(attr: TokenStream, item: TokenStream) -> TokenStream {
         runtime_hand: bool,
     }
     match CentralAttr::from_list(&args) {
-        Ok(args) => {
-            codegen::orchestrator::parse_keyboard_mod_for_side(item_mod, args.peripheral, args.runtime_hand).into()
-        }
+        Ok(args) => codegen::orchestrator::parse_keyboard_mod_for_side(
+            item_mod,
+            args.peripheral,
+            args.runtime_hand,
+        )
+        .into(),
         Err(e) => e.write_errors().into(),
     }
 }

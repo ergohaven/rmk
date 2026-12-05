@@ -891,10 +891,16 @@ for file in "${standard_with_mouse_roots[@]}"; do
         || fail "$file: standard Mouse layer names are missing"
 done
 
-rg -Fq 'crate::default_layer_names::STANDARD_NO_MOUSE' keyboards/classic_qube/build.rs \
-    || fail "keyboards/classic_qube/build.rs: generated non-pointing Qube defaults drifted"
-rg -Fq 'crate::default_layer_names::STANDARD_WITH_MOUSE' keyboards/classic_qube/build.rs \
-    || fail "keyboards/classic_qube/build.rs: generated Velvet Qube defaults drifted"
+python3 - <<'PY' || fail "keyboards/classic_qube/build.rs: generated Qube defaults drifted"
+from pathlib import Path
+import re
+source = Path('keyboards/classic_qube/build.rs').read_text().split('fn generate_qube_profile(', 1)[1]
+# The shared generator selects a name, then interpolates it into the same owner.
+assert re.search(r'let defaults = if product_id == 0x00BE\s*\{\s*'
+                 r'println!\("cargo:rustc-cfg=velvet_pointing"\);\s*'
+                 r'"STANDARD_WITH_MOUSE"\s*\}\s*else\s*\{\s*"STANDARD_NO_MOUSE"\s*\}', source)
+assert 'crate::default_layer_names::{defaults};' in source
+PY
 rg -Fq 'const STORAGE_VERSION: u8 = 2;' keyboards/common/layer_names.rs \
     || fail "keyboards/common/layer_names.rs: default-name migration version drifted"
 for file in keyboards/k04/src/layer_names.rs; do
