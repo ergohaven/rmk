@@ -1,0 +1,399 @@
+{
+  "source_base": "68b7a7a4198ad16addad96e61046ffb2486c5d15",
+  "reserved_user_ids": [
+    56,
+    57,
+    58,
+    59
+  ],
+  "retired_actions": [
+    "LG_WORD",
+    "LG_MOD",
+    "LG_STORE",
+    "LG_REVERT"
+  ],
+  "descriptors": {
+    "keyboards/classic_qube/vial.json": {
+      "previous_sha256": "c9e6a5b23a96de5ade1eb19a5c2c0377eec99ca1a35a3d4b6f80a31a08bc3803",
+      "sha256": "4446273f49a63ee6b601a754dd08d082430b97212984ffcd4b330078bb1851a9",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_imperial44.json": {
+      "previous_sha256": "dffd5a354dd675fff15d65b093f15b3d61184e43628113d655911aca5441f0ce",
+      "sha256": "cd6d476374bb5015011b31c8c4cbb9f959961c9bf4435649da6c9e8f2a9e19c0",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_imperial44_universal.json": {
+      "previous_sha256": "57da7c70a2a595cbd0e4d054aa0e8d9e0bdc9d281bb53b6845c023c8d260c622",
+      "sha256": "f864f855b347f6a3308b9a8f24762034ec70cb0846d9cb9913a36d89bc4f6867",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_k03.json": {
+      "previous_sha256": "0fec905a0d1af2c3add944ea3d523603713c27fe4ef39e171a361df221745092",
+      "sha256": "60fe14e09db0c551fecfd11bcde4311e0d9f832b4bd8500605e2fc406dc1ecca",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_k03_universal.json": {
+      "previous_sha256": "d58caba413793e92fa97fd6bbb79df95b954c4cc99b916cc018b8292d6056184",
+      "sha256": "72a62cb97144179524930dac8316521df33928f1a256abac9c1a18db29220d6f",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_universal.json": {
+      "previous_sha256": "f2bfc340107bf64f62fe5a2f4134a3f95c6b154a54728304bd51387cc326d335",
+      "sha256": "fbeb923e15f1a287d97a0bef4c8cae190dbab8077c7d12c35d94d66fffe362ee",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_velvet.json": {
+      "previous_sha256": "9ebfc2087f506d9efe609edd97f1a73189e46839bde7f8723f1ef85ed6a475f8",
+      "sha256": "ffce0c641289f7c7a299c2f9e5d888666da2b38dc01b08f77952e3cf1bdc8745",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/classic_qube/vial_velvet_universal.json": {
+      "previous_sha256": "5a891b69c471cdcccf1d76174c2d7822574cbfcc2f27f9fdad88031d875dccbd",
+      "sha256": "942fa4b24ebd09915fa17bbb45598375a6ca31927edf8ca55b6961725c4ca534",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/imperial44/vial.json": {
+      "previous_sha256": "dffd5a354dd675fff15d65b093f15b3d61184e43628113d655911aca5441f0ce",
+      "sha256": "cd6d476374bb5015011b31c8c4cbb9f959961c9bf4435649da6c9e8f2a9e19c0",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/imperial44/vial_universal.json": {
+      "previous_sha256": "14e7e1ad472263b83d325fd4be76885e539db3b1d1f7d1df4572dff2f4eabcd6",
+      "sha256": "48f6949b7d227edabe8758293854f410461b9c2f42c742ffc122e003556d9390",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/k03/vial.json": {
+      "previous_sha256": "0fec905a0d1af2c3add944ea3d523603713c27fe4ef39e171a361df221745092",
+      "sha256": "60fe14e09db0c551fecfd11bcde4311e0d9f832b4bd8500605e2fc406dc1ecca",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/k03/vial_universal.json": {
+      "previous_sha256": "63e870e291698051a476f1f7223e8131e6df66dbc655c4eabf22e2051aa9d09d",
+      "sha256": "1b17c07917bad6a044419b75bd593a94026f7e8c83db0b950dae3406043ea6dd",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/k04/vial.json": {
+      "previous_sha256": "3efe4c1d7af30d597e024e4b745fe29d6bfb21d1c8359b21735da680f1eac865",
+      "sha256": "34da718a269c867497fc35fc7b33acd4e709a8fe49360044f6eed65ae57bcbca",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_micro.json": {
+      "previous_sha256": "f289ed6d734bb6534e61084c218280745da503a4dc24509dfb689430ad89a7c4",
+      "sha256": "e8658e2653777d67bb77e0c27c96459789082940c1b611da8701227c884f6143",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_micro_universal.json": {
+      "previous_sha256": "81ead736d9f4f2ff7761c11204c4c7af09e5870687d40e417be3866b58fba89a",
+      "sha256": "82aa012fd0d282c0e56fbc4207371823019b1e26311bf92f21089ce5665166b6",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_mini.json": {
+      "previous_sha256": "d78c6e5af909c88e20b1e47f7c442937221a86ad304c3479d7b76fb7e0159c8d",
+      "sha256": "31f0741ddc275ed5b405f3dbc6c46365612354ae12c59ed8a137eed7e07f07a2",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_mini_universal.json": {
+      "previous_sha256": "64422ed8d315bc6d4287625cc6b813d058c0f324d25cf48607f40fd99371ab0e",
+      "sha256": "f29744ee3444b56e63503f06457cb380b3031cc34624a031d5fbc40d21ded6a1",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube.json": {
+      "previous_sha256": "746accfb52f80b7e4526db94453769a19a1128f93ddeaf1c60b668ffe636f1e8",
+      "sha256": "498f9c6ef903f742d208d2ec86491a0bb6a0f25dbdd95ea66a071fa3f2bdcd40",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube_micro.json": {
+      "previous_sha256": "6c88cf38f6d7e2bc42c4c0acb7f611b1f999875b4463238e1655395cd8d076c5",
+      "sha256": "ed5c8d3df986f95651a874c9f70d49113e676f221bc0776feebd1b38559bbb05",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube_micro_universal.json": {
+      "previous_sha256": "873a0d2bfafd56e8b68fc86f7b248e03d5b87536b013ce917ed04d8192bd5c6b",
+      "sha256": "24c7ff80b106347b2b8daba1aaad72f8e360b48e5dc213aa479d64689d9e0bc2",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube_mini.json": {
+      "previous_sha256": "fec32dcef2cb2033734ab0c4a0f5cd1538acd7108de977ed2dd3aa6ba7881339",
+      "sha256": "1c9821e9439a96edcc2a85c7e4439140599a6095d027e2824e5ace652d4ba57e",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube_mini_universal.json": {
+      "previous_sha256": "d6a82f1658172b121e59b95bdee056468da5c9272df5bcae5185fadb92c2ddb7",
+      "sha256": "b08f41a376230318582f83f1636367c465626954591e30914670191be777842f",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_qube_universal.json": {
+      "previous_sha256": "db006f9c8fb663793e420f03a86b94ce9ccaab0e26bc060254e0a7ceb8c3a8a9",
+      "sha256": "4ee30574499979b6314683154345439a356269354de8dc4f39a43fb756102c1e",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/k04/vial_universal.json": {
+      "previous_sha256": "5138795a9387eb52b2786109682a56bab85c525ad0d74f751877e60042791171",
+      "sha256": "64a943ee1f1fca21724132f39ea1930e239df20f0e32011de28c27bb67993d69",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"},"
+      ],
+      "custom_keycode_count": 63
+    },
+    "keyboards/op36/vial.json": {
+      "previous_sha256": "3f945ef52bf4024eb0bd5d98f019ca1e01b20139d5da715d96e4e8a493a5a263",
+      "sha256": "2fe4facf29548c91dff37e77b19537670f0ba52c314d9f78df42463070591872",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/op36/vial_universal.json": {
+      "previous_sha256": "1b2a38ec25fde5df5e57db2d0ae97ed89d00ec4996f518b366d05c52ecb348a9",
+      "sha256": "f29cd232c48f6186a3e18854bc3349759075b9abc7be8ed885c286a35ddd0575",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial.json": {
+      "previous_sha256": "c38cc2feea0124022d5695be2820ee01ce4b6f225c2c4e5d60e1ddd6b904bacb",
+      "sha256": "1e2679c3e49efcfb2bfbb50ee600d74e9b9bc1f30c82fba904da7507dff55647",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial_micro.json": {
+      "previous_sha256": "9d590297065dc8a02ebe34d13ed47d4db6d4668788a8579be184fbfe73b6e08c",
+      "sha256": "79f3e3d4d7eec88e0736012c9aedc06f439a1631d2c0c2e01471580b854c5bda",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial_micro_universal.json": {
+      "previous_sha256": "6ddf50648a1cf9e31b4de95fccac7fe21a1e86fc220d7a258fb349bb6b08926b",
+      "sha256": "7800fa07c496e3fcbde30a00965ee03e024a3b0191cf08410f57da69ae834a67",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial_mini.json": {
+      "previous_sha256": "7a3ea3874a0c74e791e7f0e9cf08a7bb66e01e8b38c1ad2d0c41dcf5c482e943",
+      "sha256": "9fb1bf2866c7197a38d4568bd783b2064bfbdae60633e825f75ae529a5ff8d71",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial_mini_universal.json": {
+      "previous_sha256": "cbc7f9c3d55fb332676bdeb0dcd0d826368fac86de59ce7061f25714eff46ed5",
+      "sha256": "20e8590842758e5322ef75d0c2fd82c93bd0de7f4c9eb40480a2eba3fef2d50b",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/phenom/vial_universal.json": {
+      "previous_sha256": "e3e9feb9ee9fee2fe0fd14d0cc6909fd7804e81136c1ac164aa63a9e463f50ad",
+      "sha256": "7a6aa6ae068627c3c8d462aa5791cee90af3afbf68e2c14c6dc2580f3f15e11e",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/velvet/vial.json": {
+      "previous_sha256": "9ebfc2087f506d9efe609edd97f1a73189e46839bde7f8723f1ef85ed6a475f8",
+      "sha256": "ffce0c641289f7c7a299c2f9e5d888666da2b38dc01b08f77952e3cf1bdc8745",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    },
+    "keyboards/velvet/vial_universal.json": {
+      "previous_sha256": "7c736705bbdaeacfb4b7dfcc555ab7de8a0c34c245d6e2f765cfe2e53d36bf92",
+      "sha256": "694a39222bde5f7a9198974f40844422ce349c75387c1dd6d9186a311e3f5c67",
+      "previous_lines": [
+        "    {\"name\": \"LG_WORD\", \"shortName\": \"RuEn word\", \"title\": \"Temporarily use English until Space, Enter, Escape or Minus; Shift enables Caps Word\"},",
+        "    {\"name\": \"LG_MOD\", \"shortName\": \"RuEn toggle/hold\", \"title\": \"Toggle language on press; a hold at least as long as the tapping term toggles again on release\"},",
+        "    {\"name\": \"LG_STORE\", \"shortName\": \"RuEn store\", \"title\": \"Store the current language for a macro and pause host language synchronization\"},",
+        "    {\"name\": \"LG_REVERT\", \"shortName\": \"RuEn revert\", \"title\": \"Restore the stored language; resume host synchronization after 500 ms\"}"
+      ],
+      "custom_keycode_count": 60
+    }
+  },
+  "runtime_hashes": {
+    "rmk/src/universal_symbols/mod.rs": "f64d60253aa9908e8e7b0ae0828f9458961d69cb71dd4dfa11263272f6105b98",
+    "rmk/build.rs": "ff4b27c279528b743b9bb661fab6bec41ae2be37a5f4a1f10abd7ca5fd0e4cf1"
+  },
+  "previous_runtime_hashes": {
+    "rmk/src/universal_symbols/mod.rs": "8ecf84aebd5733bee38380541042d8ae42688a2cfb43249510336920da2ad3c4",
+    "rmk/build.rs": "82deb4269138d0af1275e7b49c202657f64a11a401e0867d0623e36f00cb5d41"
+  }
+}

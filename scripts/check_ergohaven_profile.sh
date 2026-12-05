@@ -810,14 +810,13 @@ import tomllib
 for board in ('phenom', 'k04', 'k03', 'imperial44', 'op36', 'velvet', 'classic_qube'):
     directory = Path("keyboards") / board
     cargo = tomllib.loads((directory / "Cargo.toml").read_text())
-    assert "ergohaven_language_helpers" in cargo["dependencies"]["rmk"]["features"], directory
+    assert "ergohaven_language_helpers" not in cargo["dependencies"]["rmk"]["features"], directory
     assert "ergohaven_layer_cycling" in cargo["dependencies"]["rmk"]["features"], directory
     for path in directory.glob("vial*.json"):
         entries = json.loads(path.read_text())["customKeycodes"]
         assert [entry["name"] for entry in entries[52:54]] == ['LNEXT', 'LPREV'], path
         assert all(entry["shortName"] and entry["title"] for entry in entries[52:54]), path
-        assert [entry["name"] for entry in entries[56:60]] == ['LG_WORD', 'LG_MOD', 'LG_STORE', 'LG_REVERT'], path
-        assert all(entry["shortName"] and entry["title"] for entry in entries[56:60]), path
+        assert entries[56:60] == [{"name": "", "shortName": "", "title": ""}] * 4, path
 PY_ACTION_SLOTS
 
 for file in keyboards/classic_qube/vial.json keyboards/k04/vial_qube{,_mini,_micro}.json; do
