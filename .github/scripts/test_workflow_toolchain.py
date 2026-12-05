@@ -160,6 +160,21 @@ class StableToolchainTests(unittest.TestCase):
                 self.assertTrue(all(row[1] == '+' + channel() for row in selected), selected)
                 for row in selected:
                     row[1] = '+stable'
+                # Preserve the frozen routing baseline by reversing only the
+                # authorized retirement; no shell command runs this old flag.
+                retired_row = ('split,ergohaven_rynk,storage,async_matrix,'
+                               'ergohaven_window_switching,ergohaven_layer_cycling,'
+                               'ergohaven_delayed_english,universal_symbols_iso')
+                restored = 0
+                for row in commands:
+                    if '--features' in row:
+                        index = row.index('--features') + 1
+                        if row[index] == retired_row:
+                            row[index] = retired_row.replace(
+                                'ergohaven_window_switching,',
+                                'ergohaven_window_switching,ergohaven_language_helpers,')
+                            restored += 1
+                self.assertEqual(restored, 0 if script == 'host.sh' else 1)
                 digest = hashlib.sha256(json.dumps(commands, sort_keys=True).encode()).hexdigest()
                 self.assertEqual(digest, ROUTING_DIGESTS[script], script)
 
