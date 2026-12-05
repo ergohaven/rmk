@@ -19,6 +19,7 @@ PHENOM_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/phenom_accepted_d
 K04_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/k04_followon_descriptors.json').read_text())
 PAUSED_PHENOM = json.loads((ROOT / '.github/scripts/fixtures/paused_phenom_profiles.json').read_text())
 RELEASE = json.loads((ROOT / '.github/scripts/fixtures/release_identity.json').read_text())
+RETIRED = json.loads((ROOT / '.github/scripts/fixtures/retired_language_helpers.json').read_text())
 GEOMETRY = ['Universal Symbols geometry', 'ANSI', 'ISO']
 ISO_FEATURES = {'universal_symbols_iso', 'universal_symbols_iso_bit0', 'universal_symbols_iso_bit1'}
 # Keep the immutable 22-profile fixture for manual Vial and historical proofs.
@@ -29,6 +30,17 @@ OFFICIAL_BASELINE_ROWS = {job: [row for row in entries if not row['output_name']
 def before_release_identity(path, payload=None):
     """Reverse only the two public version fields; keep historical guards intact."""
     current = (ROOT / path).read_bytes() if payload is None else payload
+    if path in RETIRED['descriptors']:
+        record = RETIRED['descriptors'][path]
+        assert hashlib.sha256(current).hexdigest() == record['sha256'], path
+        lines = current.decode().splitlines(keepends=True)
+        slots = [index for index, line in enumerate(lines)
+                 if line.strip().rstrip(',') == '{"name": "", "shortName": "", "title": ""}']
+        assert len(slots) == 4, path
+        for index, previous in zip(slots, record['previous_lines']):
+            lines[index] = previous + '\n'
+        current = ''.join(lines).encode()
+        assert hashlib.sha256(current).hexdigest() == record['previous_sha256'], path
     if path not in RELEASE['descriptor_hashes']:
         return current
     assert hashlib.sha256(current).hexdigest() == RELEASE['descriptor_hashes'][path], path
@@ -103,6 +115,24 @@ def visible(key, values):
 
 
 class WorkflowUniversalSymbolsTests(unittest.TestCase):
+    def test_retired_helpers_leave_only_unnamed_reserved_slots(self):
+        paths = {str(path.relative_to(ROOT)) for path in (ROOT / 'keyboards').glob('*/vial*.json')}
+        self.assertEqual(set(RETIRED['descriptors']), paths)
+        self.assertEqual(len(paths), 34)
+        self.assertEqual(RETIRED['reserved_user_ids'], [56, 57, 58, 59])
+        for path in sorted(paths):
+            with self.subTest(path=path):
+                current = json.loads((ROOT / path).read_bytes())
+                original = json.loads(subprocess.check_output(
+                    ['git', 'show', RETIRED['source_base'] + ':' + path], cwd=ROOT))
+                self.assertEqual([entry['name'] for entry in original['customKeycodes'][56:60]],
+                                 RETIRED['retired_actions'])
+                original['customKeycodes'][56:60] = [{'name': '', 'shortName': '', 'title': ''}] * 4
+                self.assertEqual(current, original)
+                self.assertEqual(len(current['customKeycodes']), RETIRED['descriptors'][path]['custom_keycode_count'])
+        self.assertNotIn('ergohaven_language_helpers', tomllib.loads((ROOT / 'rmk/Cargo.toml').read_text())['features'])
+        self.assertFalse((ROOT / 'rmk/src/keyboard/ruen.rs').exists())
+
     def test_release_identity_has_complete_active_descriptor_inventory(self):
         selected = {f"keyboards/{row['keyboard']}/{row['vial_json']}"
                     for entries in rows().values() for row in entries}
@@ -166,7 +196,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
                         actual_mask = 1 if 'universal_symbols_iso_bit0' in resolved else 2 if 'universal_symbols_iso_bit1' in resolved else 4
                         self.assertEqual(actual_mask, expected_mask)
                         added = set(PROFILE_BASELINE['additional_rmk_features'].get(row['keyboard'], []))
-                        self.assertEqual(resolved - ISO_FEATURES, (old_resolved - ISO_FEATURES) | added)
+                        self.assertEqual(resolved - ISO_FEATURES, ((old_resolved - ISO_FEATURES) | added) - {'ergohaven_language_helpers'})
                         self.assertEqual(local - {'universal_mac_iso'}, old_local - {'universal_mac_iso'})
 
     def test_reviewed_profile_updates_have_exact_scope_and_keep_historical_hashes(self):
@@ -285,7 +315,9 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
         runtime = json.loads((ROOT / '.github/scripts/fixtures/universal_runtime_baseline.json').read_text())
         self.assertEqual(runtime['previous_runtime_hashes'], BASELINE['runtime_hashes'])
         self.assertEqual(set(runtime['runtime_hashes']), set(BASELINE['runtime_hashes']))
-        for path, digest in runtime['runtime_hashes'].items():
+        self.assertEqual(RETIRED['previous_runtime_hashes'], runtime['runtime_hashes'])
+        self.assertEqual(set(RETIRED['runtime_hashes']), set(runtime['runtime_hashes']))
+        for path, digest in RETIRED['runtime_hashes'].items():
             self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest, path)
 
     def test_accepted_phenom_successor_preserves_historical_descriptor_guards(self):

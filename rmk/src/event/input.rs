@@ -366,6 +366,9 @@ pub struct AutoMouseLayerConfigEvent {
     pub target_layer: u8,
     pub timeout_ms: u32,
     pub threshold: u16,
+    /// Some opts this entry into Qube ball-travel/K04 key classification.
+    /// None preserves the generic per-report policy and TOML key options.
+    pub qube_deactivate_on_key: Option<bool>,
 }
 
 #[cfg(test)]

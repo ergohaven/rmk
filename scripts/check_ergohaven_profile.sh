@@ -810,14 +810,13 @@ import tomllib
 for board in ('phenom', 'k04', 'k03', 'imperial44', 'op36', 'velvet', 'classic_qube'):
     directory = Path("keyboards") / board
     cargo = tomllib.loads((directory / "Cargo.toml").read_text())
-    assert "ergohaven_language_helpers" in cargo["dependencies"]["rmk"]["features"], directory
+    assert "ergohaven_language_helpers" not in cargo["dependencies"]["rmk"]["features"], directory
     assert "ergohaven_layer_cycling" in cargo["dependencies"]["rmk"]["features"], directory
     for path in directory.glob("vial*.json"):
         entries = json.loads(path.read_text())["customKeycodes"]
         assert [entry["name"] for entry in entries[52:54]] == ['LNEXT', 'LPREV'], path
         assert all(entry["shortName"] and entry["title"] for entry in entries[52:54]), path
-        assert [entry["name"] for entry in entries[56:60]] == ['LG_WORD', 'LG_MOD', 'LG_STORE', 'LG_REVERT'], path
-        assert all(entry["shortName"] and entry["title"] for entry in entries[56:60]), path
+        assert entries[56:60] == [{"name": "", "shortName": "", "title": ""}] * 4, path
 PY_ACTION_SLOTS
 
 for file in keyboards/classic_qube/vial.json keyboards/k04/vial_qube{,_mini,_micro}.json; do
@@ -892,10 +891,16 @@ for file in "${standard_with_mouse_roots[@]}"; do
         || fail "$file: standard Mouse layer names are missing"
 done
 
-rg -Fq 'crate::default_layer_names::STANDARD_NO_MOUSE' keyboards/classic_qube/build.rs \
-    || fail "keyboards/classic_qube/build.rs: generated non-pointing Qube defaults drifted"
-rg -Fq 'crate::default_layer_names::STANDARD_WITH_MOUSE' keyboards/classic_qube/build.rs \
-    || fail "keyboards/classic_qube/build.rs: generated Velvet Qube defaults drifted"
+python3 - <<'PY' || fail "keyboards/classic_qube/build.rs: generated Qube defaults drifted"
+from pathlib import Path
+import re
+source = Path('keyboards/classic_qube/build.rs').read_text().split('fn generate_qube_profile(', 1)[1]
+# The shared generator selects a name, then interpolates it into the same owner.
+assert re.search(r'let defaults = if product_id == 0x00BE\s*\{\s*'
+                 r'println!\("cargo:rustc-cfg=velvet_pointing"\);\s*'
+                 r'"STANDARD_WITH_MOUSE"\s*\}\s*else\s*\{\s*"STANDARD_NO_MOUSE"\s*\}', source)
+assert 'crate::default_layer_names::{defaults};' in source
+PY
 rg -Fq 'const STORAGE_VERSION: u8 = 2;' keyboards/common/layer_names.rs \
     || fail "keyboards/common/layer_names.rs: default-name migration version drifted"
 for file in keyboards/k04/src/layer_names.rs; do

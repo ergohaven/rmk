@@ -44,14 +44,6 @@ pub fn update_layout(layout: u8) {
     });
 }
 
-#[cfg(feature = "ergohaven_language_helpers")]
-pub(crate) fn layout_snapshot() -> (Option<u8>, u32) {
-    HOST_LAYOUT.lock(|state| {
-        let (layout, revision) = state.get();
-        (known(layout), revision)
-    })
-}
-
 pub fn clear_time() {
     HOST_HOUR.store(UNKNOWN, Ordering::Relaxed);
     HOST_MINUTE.store(UNKNOWN, Ordering::Relaxed);

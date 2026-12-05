@@ -4,7 +4,7 @@ use core::str;
 // atomic read-modify-write instructions.
 use portable_atomic::{AtomicU8, Ordering};
 use rmk::config::{VialDeviceSettings, VialDeviceSettingsData};
-use rmk::event::{publish_event, ActionEvent, PeripheralSettingsEvent, PeripheralSettingsRefreshEvent};
+use rmk::event::{ActionEvent, PeripheralSettingsEvent, PeripheralSettingsRefreshEvent, publish_event};
 use rmk::macros::processor;
 
 pub const LAYER_NAME_COUNT: usize = 16;
@@ -53,24 +53,60 @@ const SETTING_KEYS: [u16; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 
     keys
 };
 
+#[cfg(feature = "qube")]
+#[allow(dead_code)]
+#[path = "../../common/qube_profiles.rs"]
+mod profiles;
+#[cfg(feature = "qube")]
+#[path = "../../common/qube_display_settings.rs"]
+pub(crate) mod qube_display_settings;
+#[cfg(feature = "qube")]
+const DISPLAY_DEFAULTS: [u8; 3] = profiles::K04_SCREEN.default_settings;
+#[cfg(not(feature = "qube"))]
+const DISPLAY_DEFAULTS: [u8; 3] = [100, 0, 1];
+#[cfg(feature = "qube")]
+pub(crate) static DISPLAY: qube_display_settings::DisplaySettings =
+    qube_display_settings::DisplaySettings::new(DISPLAY_DEFAULTS);
+
+// Shared layer-name storage is also used by non-Qube boards. Keep their
+// dormant legacy state without linking the Qube event/PWM policy into halves.
+#[cfg(not(feature = "qube"))]
 static DISPLAY_SETTINGS: [AtomicU8; 3] = [AtomicU8::new(100), AtomicU8::new(0), AtomicU8::new(1)];
 
 #[cfg(feature = "qube")]
+pub async fn wait_backlight_changed() {
+    DISPLAY.wait_backlight_changed().await;
+}
+#[cfg(feature = "qube")]
+pub async fn wait_display_changed() {
+    DISPLAY.wait_display_changed().await;
+}
+#[cfg(feature = "qube")]
 pub fn qube_display_settings() -> [u8; 3] {
-    core::array::from_fn(|i| DISPLAY_SETTINGS[i].load(Ordering::Relaxed))
+    DISPLAY.snapshot()
 }
 
 fn set_display_setting(qsid: u16, value: u8) {
-    let index = usize::from(qsid - 336);
-    let max = if index == 0 { 100 } else { 1 };
-    DISPLAY_SETTINGS[index].store(value.min(max), Ordering::Relaxed);
+    #[cfg(feature = "qube")]
+    {
+        DISPLAY.set(qsid, &[value]);
+    }
+    #[cfg(not(feature = "qube"))]
+    {
+        let index = usize::from(qsid - 336);
+        DISPLAY_SETTINGS[index].store(value.min(if index == 0 { 100 } else { 1 }), Ordering::Relaxed);
+    }
 }
 
 const MODULE_SETTINGS_VERSION: u8 = if cfg!(feature = "standalone") { 10 } else { 9 };
 const LEGACY_TIMEOUT_SETTINGS_VERSION: u8 = 9;
 const AUTO_LAYER_TIMEOUT_MAX_INDEX: u8 = if crate::board::K04_EXTENDED_SETTINGS {
     if cfg!(feature = "standalone") { 19 } else { 11 }
-} else if cfg!(feature = "standalone") { 13 } else { 5 };
+} else if cfg!(feature = "standalone") {
+    13
+} else {
+    5
+};
 
 // v9 saved the six original 250..=1500 ms presets as indices 0..=5.
 // Keep their effective durations when adding shorter presets in v10.
@@ -361,20 +397,20 @@ fn serialize() -> VialDeviceSettingsData {
         pos += copy_len;
     }
     data.len = pos as u8;
-    if cfg!(feature = "qube") {
+    #[cfg(feature = "qube")]
+    {
         data.data[1] = QUBE_DISPLAY_STORAGE_VERSION;
         // The last palette byte uses bit 0; encoder-step nibbles use bits 0..2.
         // Store dongle-only settings in that padding, without shrinking layer names.
-        data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY_SETTINGS[0].load(Ordering::Relaxed) << 1;
-        data.data[MODULE_STORAGE_OFFSET + 32] |=
-            (DISPLAY_SETTINGS[1].load(Ordering::Relaxed) << 3) | (DISPLAY_SETTINGS[2].load(Ordering::Relaxed) << 7);
+        data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY.snapshot()[0] << 1;
+        data.data[MODULE_STORAGE_OFFSET + 32] |= (DISPLAY.snapshot()[1] << 3) | (DISPLAY.snapshot()[2] << 7);
     }
     data
 }
 
 fn deserialize(bytes: &[u8]) {
-    for (setting, default) in DISPLAY_SETTINGS.iter().zip([100, 0, 1]) {
-        setting.store(default, Ordering::Relaxed);
+    for (index, default) in DISPLAY_DEFAULTS.into_iter().enumerate() {
+        set_display_setting(336 + index as u16, default);
     }
     if bytes.first() == Some(&STORAGE_MARKER) {
         let profile = match bytes.get(1).copied() {
@@ -527,11 +563,7 @@ fn repair_layer_names(keymap: Option<&rmk::keymap::KeyMap<'_>>) {
         for (offset, byte) in bytes.iter_mut().enumerate() {
             *byte = LAYER_NAME_BYTES[base + offset].load(Ordering::Relaxed);
         }
-        if !crate::default_layer_names::is_factory_name(
-            index,
-            &bytes[..len],
-            crate::DEFAULT_LAYER_NAMES[index],
-        ) {
+        if !crate::default_layer_names::is_factory_name(index, &bytes[..len], crate::DEFAULT_LAYER_NAMES[index]) {
             generated_profile = false;
             break;
         }
@@ -544,8 +576,8 @@ fn repair_layer_names(keymap: Option<&rmk::keymap::KeyMap<'_>>) {
         }
         let name = &bytes[..len];
         let blank_or_main = name.is_empty() || (index == 0 && name.eq_ignore_ascii_case(b"Main"));
-        let generated = generated_profile
-            || (crate::default_layer_names::is_legacy_placeholder(index, name) && !blank_or_main);
+        let generated =
+            generated_profile || (crate::default_layer_names::is_legacy_placeholder(index, name) && !blank_or_main);
         let clear_unused = generated_profile && keymap.is_some_and(|map| !map.layer_has_assignments(index));
         if !layer_name_is_readable(name) || (generated && (!default_name.is_empty() || clear_unused)) {
             store_raw_layer_name(index, default_name.as_bytes());
@@ -573,6 +605,10 @@ fn layer_index(qsid: u16) -> Option<usize> {
 }
 
 fn module_get_setting(qsid: u16, out: &mut [u8]) -> Option<usize> {
+    #[cfg(feature = "qube")]
+    if (336..=338).contains(&qsid) {
+        return DISPLAY.get(qsid, out);
+    }
     let value = module_qsid_value(qsid)?;
     let width = module_qsid_width(qsid)?;
     if out.len() < width {
@@ -741,7 +777,9 @@ fn module_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
     data[25] = (module_byte(IDX_MODULE_SELECT) & 0x3f)
         | if crate::board::K04_EXTENDED_SETTINGS {
             0x80 | ((module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x10) << 2)
-        } else { 0 };
+        } else {
+            0
+        };
     data[26] = (module_byte(IDX_AXIS_FLAGS) & 0x0f)
         | ((module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x0f) << 4);
     data
@@ -749,7 +787,8 @@ fn module_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
 
 fn module_qsid_value(qsid: u16) -> Option<u8> {
     Some(match qsid {
-        336..=338 if cfg!(feature = "qube") => DISPLAY_SETTINGS[usize::from(qsid - 336)].load(Ordering::Relaxed),
+        #[cfg(feature = "qube")]
+        336..=338 => DISPLAY.snapshot()[usize::from(qsid - 336)],
         120 => module_byte(IDX_LEFT_BALL_DPI),
         121 => module_byte(IDX_RIGHT_BALL_DPI),
         122 => module_byte(IDX_LEFT_TOUCH_DPI),
@@ -903,8 +942,13 @@ fn deserialize_module_settings(data: &[u8]) {
     let auto_layer_timeout_index = if cfg!(feature = "standalone") && data[0] == LEGACY_TIMEOUT_SETTINGS_VERSION {
         migrate_legacy_timeout_index(data[30] & 0x0f)
     } else {
-        ((data[30] & 0x0f) | if crate::board::K04_EXTENDED_SETTINGS { (data[28] & 2) << 3 } else { 0 })
-            .min(AUTO_LAYER_TIMEOUT_MAX_INDEX)
+        ((data[30] & 0x0f)
+            | if crate::board::K04_EXTENDED_SETTINGS {
+                (data[28] & 2) << 3
+            } else {
+                0
+            })
+        .min(AUTO_LAYER_TIMEOUT_MAX_INDEX)
     };
     MODULE_SETTINGS[IDX_AUTO_LAYER_TIMEOUT].store(auto_layer_timeout_index, Ordering::Relaxed);
     MODULE_SETTINGS[IDX_RIGHT_ENCODER_INTERVAL].store((data[30] >> 4).min(9), Ordering::Relaxed);
@@ -1171,7 +1215,10 @@ mod qube_legacy_timeout_tests {
     #[test]
     fn qube_keeps_six_v9_timeout_indices() {
         assert_eq!(MODULE_SETTINGS_VERSION, 9);
-        assert_eq!(AUTO_LAYER_TIMEOUT_MAX_INDEX, if crate::board::K04_EXTENDED_SETTINGS { 11 } else { 5 });
+        assert_eq!(
+            AUTO_LAYER_TIMEOUT_MAX_INDEX,
+            if crate::board::K04_EXTENDED_SETTINGS { 11 } else { 5 }
+        );
         reset_module_settings();
         assert_eq!(module_byte(IDX_AUTO_LAYER_TIMEOUT), 1); // 500 ms
 

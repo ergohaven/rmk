@@ -255,7 +255,7 @@ impl State {
         Some(command)
     }
 
-    #[cfg(any(test, feature = "ergohaven_language_helpers", feature = "ergohaven_delayed_english"))]
+    #[cfg(any(test, feature = "ergohaven_delayed_english"))]
     pub(crate) const fn layout(&self) -> HostLayout {
         self.layout
     }
@@ -264,7 +264,7 @@ impl State {
         self.platform
     }
 
-    #[cfg(all(feature = "ergohaven_delayed_english", not(feature = "ergohaven_language_helpers")))]
+    #[cfg(feature = "ergohaven_delayed_english")]
     pub(crate) fn observe_host_layout(&mut self, code: Option<u8>) {
         if let Some(layout) = code.and_then(HostLayout::from_host_code) {
             self.last_host_layout = Some(layout);

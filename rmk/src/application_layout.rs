@@ -1,11 +1,14 @@
 //! Leased native application profiles. Default keymaps and storage remain owned by KeyMap.
 
 use core::cell::RefCell;
-use embassy_sync::{blocking_mutex::Mutex, signal::Signal};
+
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant};
 use heapless::Vec;
 use rmk_types::action::{EncoderAction, KeyAction};
-use rmk_types::protocol::rynk::{RynkError, ergohaven::*};
+use rmk_types::protocol::rynk::RynkError;
+use rmk_types::protocol::rynk::ergohaven::*;
 
 // Ergohaven's full-profile library has sixteen layers, independently of model.
 pub(crate) const MAX_LAYERS: usize = 16;

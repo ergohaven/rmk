@@ -57,8 +57,7 @@ host = ["dep:byteorder"]
 universal_symbols = []
 # Phenom window helpers occupy appended board user slots 54..55.
 ergohaven_window_switching = ["universal_symbols"]
-# Stateful Ergohaven language helpers occupy board user slots 56..59.
-ergohaven_language_helpers = ["universal_symbols"]
+# Retired language helper slots 56..59 remain reserved in board descriptors.
 # Ergohaven layer helpers occupy appended board user slots 52 and 53.
 ergohaven_layer_cycling = []
 # QMK-style English fallback lifetime for Ergohaven keyboard profiles.

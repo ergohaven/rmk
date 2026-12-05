@@ -34,6 +34,24 @@ source = (ROOT / 'keyboards/k04/src/layer_names.rs').read_text()
 source = source.replace('use rmk::macros::processor;\n', '')
 source = source.replace('use portable_atomic::{AtomicU8, Ordering};', 'use std::sync::atomic::{AtomicU8, Ordering};')
 source = re.sub(r'#\[processor\(subscribe = \[PeripheralSettingsRefreshEvent, ActionEvent\]\)\]', '', source)
+# This fixture exercises callbacks/storage, not the async backlight executor.
+# Retain the shared owner's exact state/get/set/restore methods; substitute only
+# its notification channel and omit the unpolled hardware/event-loop methods.
+shared = (ROOT / 'keyboards/common/qube_display_settings.rs').read_text()
+shared = shared.split('    pub async fn run_backlight(&self,')[0] + '}\n'
+shared = '\n'.join(line for line in shared.splitlines()
+                   if not line.startswith(('//!', 'use embassy_futures::', 'use rmk::event::')))
+shared = shared.replace('use rmk::channel::channel::Channel;', r'''
+struct Channel<T, const N: usize>(core::marker::PhantomData<T>);
+impl<T, const N: usize> Channel<T, N> {
+    const fn new() -> Self { Self(core::marker::PhantomData) }
+    fn try_send(&self, _: T) -> Result<(), ()> { Ok(()) }
+    async fn receive(&self) -> T { std::future::pending().await }
+}
+''').replace('Channel<rmk::RawMutex, (), 1>', 'Channel<(), 1>')
+source = source.replace('#[path = "../../common/qube_display_settings.rs"]\npub(crate) mod qube_display_settings;',
+                        'pub(crate) mod qube_display_settings {\n' + shared + '\n}')
+source = source.replace('../../common/qube_profiles.rs', str(ROOT / 'keyboards/common/qube_profiles.rs'))
 # Host shims replace event transport, strings and the restored-keymap context.
 prefix = r'''
 #![allow(dead_code)]
