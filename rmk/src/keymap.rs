@@ -1,5 +1,7 @@
 use core::cell::RefCell;
 
+use rmk_types::action::Action;
+
 use embassy_time::Duration;
 use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
@@ -179,6 +181,8 @@ pub(crate) fn fill_vec<T: Default + Clone, const N: usize>(vector: &mut heapless
 /// All const generic parameters are erased at construction time.
 pub struct KeyMap<'a> {
     inner: RefCell<KeyMapInner<'a>>,
+    // Auto-owned layer and whether a resolved action changed its ownership.
+    pointing_auto_layer_handoff: core::cell::Cell<Option<(u8, bool)>>,
 }
 
 struct KeyMapInner<'a> {
@@ -523,6 +527,21 @@ impl KeyMapInner<'_> {
 
 // Keep `inner` borrows inside sync methods so no borrow crosses an await.
 
+/// Whether a resolved layer action hands the named layer to manual control.
+pub(crate) fn action_names_layer(action: Action, layer: u8) -> bool {
+    match action {
+        Action::LayerOn(target)
+        | Action::LayerOnWithModifier(target, _)
+        | Action::LayerOff(target)
+        | Action::LayerToggle(target)
+        | Action::LayerToggleOnly(target)
+        | Action::OneShotLayer(target) => target == layer,
+        Action::TriLayerLower => matches!(layer, 1 | 3),
+        Action::TriLayerUpper => matches!(layer, 2 | 3),
+        _ => false,
+    }
+}
+
 impl<'a> KeyMap<'a> {
     /// Flatten [`KeymapData`] and build the `KeyMap`.
     ///
@@ -604,6 +623,7 @@ impl<'a> KeyMap<'a> {
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
+            pointing_auto_layer_handoff: core::cell::Cell::new(None),
         }
     }
 
@@ -774,12 +794,51 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().activate_layer(layer_num);
     }
 
+    // The pointing processor arms only its own layer while deactivate-on-key
+    // is enabled. A resolved MO runs synchronously here: ActionEvent delivery
+    // alone does not let the subscriber run before the next key is resolved.
+    pub(crate) fn arm_pointing_auto_layer_handoff(&self, layer: Option<u8>) {
+        self.pointing_auto_layer_handoff.set(layer.map(|layer| (layer, false)));
+    }
+
+    pub(crate) fn pointing_auto_layer_handoff_changed(&self) -> bool {
+        self.pointing_auto_layer_handoff
+            .get()
+            .is_some_and(|(_, changed)| changed)
+    }
+
+    pub(crate) fn process_pointing_auto_layer_handoff(&self, action: Action, pressed: bool) {
+        let Some((layer, false)) = self.pointing_auto_layer_handoff.get() else {
+            return;
+        };
+        let names_layer = action_names_layer(action, layer);
+        if names_layer {
+            // Manual ownership wins, even before its queued ActionEvent arrives.
+            self.pointing_auto_layer_handoff.set(Some((layer, true)));
+        } else if pressed && matches!(action, Action::LayerOn(_) | Action::LayerOnWithModifier(_, _)) {
+            self.deactivate_layer_if_active(layer);
+            self.pointing_auto_layer_handoff.set(Some((layer, true)));
+        }
+    }
+
+    // Remember external deactivation even if manual code re-enables the layer
+    // before the pointing subscriber gets its next scheduler turn.
+    fn invalidate_inactive_pointing_layer(&self) {
+        if let Some((layer, false)) = self.pointing_auto_layer_handoff.get() {
+            if !self.is_layer_active(layer) {
+                self.pointing_auto_layer_handoff.set(Some((layer, true)));
+            }
+        }
+    }
+
     pub(crate) fn deactivate_layer(&self, layer_num: u8) {
         self.inner.borrow_mut().deactivate_layer(layer_num);
+        self.invalidate_inactive_pointing_layer();
     }
 
     pub(crate) fn toggle_layer(&self, layer_num: u8) {
         self.inner.borrow_mut().toggle_layer(layer_num);
+        self.invalidate_inactive_pointing_layer();
     }
 
     /// Activate `layer_num` only if it is currently inactive.
@@ -811,6 +870,8 @@ impl<'a> KeyMap<'a> {
         }
         inner.layer_state[idx] = false;
         inner.update_tri_layer();
+        drop(inner);
+        self.invalidate_inactive_pointing_layer();
     }
 
     pub(crate) fn auto_mouse_layer_configs(
@@ -872,6 +933,7 @@ impl<'a> KeyMap<'a> {
                 inner.layer_state[next] = true;
             }
             inner.manual_layer_generation = inner.manual_layer_generation.wrapping_add(1);
+            self.pointing_auto_layer_handoff.set(None);
             inner.update_tri_layer();
             return true;
         }

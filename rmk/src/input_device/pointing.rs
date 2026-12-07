@@ -1155,6 +1155,7 @@ pub struct QubePointingModeProcessor<'a> {
     /// (`MO`/`TG`), and is cleared once a layer key names the layer or something
     /// else switches it off, so a keypress never tears down a manually held layer.
     auto_layer_self_activated: bool,
+    synchronous_layer_handoff: bool,
     #[cfg(feature = "ergohaven_layer_cycling")]
     manual_layer_generation: u32,
     /// Unique positions pressed during this auto-layer activation.
@@ -1172,6 +1173,7 @@ impl<'a> QubePointingModeProcessor<'a> {
             settings: QubePointingSettings::new(),
             active_auto_layer: QUBE_AUTO_LAYER_NONE,
             auto_layer_self_activated: false,
+            synchronous_layer_handoff: false,
             #[cfg(feature = "ergohaven_layer_cycling")]
             manual_layer_generation: keymap.manual_layer_generation(),
             auto_layer_held_keys: heapless::Vec::new(),
@@ -1180,7 +1182,15 @@ impl<'a> QubePointingModeProcessor<'a> {
         }
     }
 
+    /// Opt in at the keyboard integration boundary, independent of packet/timeout features.
+    /// Other processor users retain their existing asynchronous policy by default.
+    pub fn with_synchronous_layer_handoff(mut self) -> Self {
+        self.synchronous_layer_handoff = true;
+        self
+    }
+
     async fn on_peripheral_settings_event(&mut self, event: PeripheralSettingsEvent) {
+        self.sync_pointing_auto_layer_handoff();
         let old_settings = self.settings;
         let old_overrides = self.sides.map(|side| side.mode_key.mode_override());
         let old_modes = [self.mode_for_side(0), self.mode_for_side(1)];
@@ -1205,9 +1215,11 @@ impl<'a> QubePointingModeProcessor<'a> {
             }
         }
         self.reevaluate_auto_layer();
+        self.arm_pointing_auto_layer_handoff();
     }
 
     async fn on_keyboard_event(&mut self, event: KeyboardEvent) {
+        self.sync_pointing_auto_layer_handoff();
         if self.active_auto_layer == QUBE_AUTO_LAYER_NONE {
             return;
         }
@@ -1230,6 +1242,7 @@ impl<'a> QubePointingModeProcessor<'a> {
     }
 
     async fn on_layer_change_event(&mut self, _event: LayerChangeEvent) {
+        self.sync_pointing_auto_layer_handoff();
         #[cfg(feature = "ergohaven_layer_cycling")]
         self.sync_manual_layer_generation();
         // Something else switched the auto layer off (`TO`, an expiring `OSL`, ...),
@@ -1237,29 +1250,22 @@ impl<'a> QubePointingModeProcessor<'a> {
         // timeout keeps tracking the layer exactly as before.
         if self.auto_layer_self_activated && !self.keymap.is_layer_active(self.active_auto_layer) {
             self.auto_layer_self_activated = false;
+            self.arm_pointing_auto_layer_handoff();
         }
     }
 
     async fn on_action_event(&mut self, event: ActionEvent) {
+        self.sync_pointing_auto_layer_handoff();
         #[cfg(feature = "ergohaven_layer_cycling")]
         self.sync_manual_layer_generation();
         // A layer key naming the auto layer hands it to the user, even when the
         // layer never reads as off (`MO` over it, `TO` re-enabling it at once).
-        // `ActionEvent`s arrive in order, so this lands before the next keypress.
-        let names_auto_layer = match event.action {
-            Action::LayerOn(layer)
-            | Action::LayerOnWithModifier(layer, _)
-            | Action::LayerOff(layer)
-            | Action::LayerToggle(layer)
-            | Action::LayerToggleOnly(layer)
-            | Action::OneShotLayer(layer) => layer == self.active_auto_layer,
-            // Tri-layer keys switch layer 1 or 2, and with it the derived layer 3.
-            Action::TriLayerLower => matches!(self.active_auto_layer, 1 | 3),
-            Action::TriLayerUpper => matches!(self.active_auto_layer, 2 | 3),
-            _ => false,
-        };
+        // Opted-in keyboards additionally hand off ownership synchronously:
+        // ordered ActionEvents alone do not serialize key resolution.
+        let names_auto_layer = crate::keymap::action_names_layer(event.action, self.active_auto_layer);
         if names_auto_layer {
             self.auto_layer_self_activated = false;
+            self.arm_pointing_auto_layer_handoff();
         }
 
         if event.keyboard_event.pressed
@@ -1443,6 +1449,7 @@ impl<'a> QubePointingModeProcessor<'a> {
     }
 
     async fn poll(&mut self) {
+        self.sync_pointing_auto_layer_handoff();
         #[cfg(feature = "ergohaven_layer_cycling")]
         self.sync_manual_layer_generation();
         let mut released = false;
@@ -1574,6 +1581,7 @@ impl<'a> QubePointingModeProcessor<'a> {
     }
 
     fn sync_auto_layer_for_motion(&mut self, mode: QubePointingMode, source: QubePointingSource, x: i16, y: i16) {
+        self.sync_pointing_auto_layer_handoff();
         #[cfg(feature = "ergohaven_layer_cycling")]
         self.sync_manual_layer_generation();
         if self.sticky_keeps_auto_layer_access() {
@@ -1617,6 +1625,30 @@ impl<'a> QubePointingModeProcessor<'a> {
         self.active_auto_layer = layer;
         self.auto_layer_held_keys.clear();
         self.auto_layer_self_activated = self.keymap.activate_layer_if_inactive(layer);
+        self.arm_pointing_auto_layer_handoff();
+    }
+
+    fn arm_pointing_auto_layer_handoff(&self) {
+        if !self.synchronous_layer_handoff {
+            return;
+        }
+        self.keymap.arm_pointing_auto_layer_handoff(
+            (self.auto_layer_self_activated && self.settings.deactivate_auto_layer_on_key())
+                .then_some(self.active_auto_layer),
+        );
+    }
+
+    fn sync_pointing_auto_layer_handoff(&mut self) {
+        if !self.synchronous_layer_handoff {
+            return;
+        }
+        if self.keymap.pointing_auto_layer_handoff_changed() {
+            self.auto_layer_self_activated = false;
+            if !self.keymap.is_layer_active(self.active_auto_layer) {
+                self.deactivate_auto_layer();
+            }
+            self.keymap.arm_pointing_auto_layer_handoff(None);
+        }
     }
 
     #[cfg(feature = "ergohaven_layer_cycling")]
@@ -1630,6 +1662,9 @@ impl<'a> QubePointingModeProcessor<'a> {
     }
 
     fn deactivate_auto_layer(&mut self) {
+        if self.synchronous_layer_handoff {
+            self.keymap.arm_pointing_auto_layer_handoff(None);
+        }
         let previous = self.active_auto_layer;
         let owned = self.auto_layer_self_activated;
         self.active_auto_layer = QUBE_AUTO_LAYER_NONE;
@@ -2206,7 +2241,8 @@ mod tests {
                     for accelerated in [false, true] {
                         for mode in [QubePointingMode::Normal, QubePointingMode::Sniper] {
                             for interval_ms in [4, 8, 12, 15] {
-                                let mut processor = QubePointingModeProcessor::new(&keymap);
+                                let mut processor =
+                                    QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                                 processor.settings.mode[side] = mode;
                                 processor.settings.sniper_sens[side] = 5;
                                 processor.settings.flags = if accelerated { 0x10 << side } else { 0 };
@@ -2242,7 +2278,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 crate::state::set_usb_state(UsbState::Configured);
                 USB_REPORT_CHANNEL.clear();
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 processor.settings.flags = 0x30;
                 assert_eq!(motion(&mut processor, 0, 12, -12, 1).await, (12, -12));
                 assert_eq!(motion(&mut processor, 0, 12, -12, 1_000).await, (12, -12));
@@ -2280,7 +2316,8 @@ mod tests {
                 for mode in [QubePointingMode::Normal, QubePointingMode::Sniper] {
                     for delta in [1, 2, 3, 8, 10] {
                         for interval_ms in [0, 1, 3] {
-                            let mut processor = QubePointingModeProcessor::new(&keymap);
+                            let mut processor =
+                                QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                             processor.settings.flags = 0x10;
                             processor.settings.mode[0] = mode;
                             processor.settings.sniper_sens[0] = 5;
@@ -2323,7 +2360,8 @@ mod tests {
                         // 15 ms split stream delayed by one 7.5 ms connection event.
                         for (long_us, short_us, delta, pair_distance) in [(4_500, 3_500, 5, 20), (22_500, 7_500, 7, 14)]
                         {
-                            let mut processor = QubePointingModeProcessor::new(&keymap);
+                            let mut processor =
+                                QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                             processor.settings.flags = 0x10 << side;
                             processor.settings.mode[side] = mode;
                             processor.settings.sniper_sens[side] = 5;
@@ -2405,7 +2443,8 @@ mod tests {
                     for flags in [0, 0x40, 0x80, 0xc0] {
                         for auto in 0..=255 {
                             for hold_ms in [0, 221, 5_000] {
-                                let mut processor = QubePointingModeProcessor::new(&keymap);
+                                let mut processor =
+                                    QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                                 let settings = packet(flags, auto, 0);
                                 processor.on_peripheral_settings_event(settings).await;
                                 for press_index in 0..2 {
@@ -2455,7 +2494,8 @@ mod tests {
                             continue;
                         }
                         for flags in [0, 0x40, 0x80, 0xc0] {
-                            let mut processor = QubePointingModeProcessor::new(&keymap);
+                            let mut processor =
+                                QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                             processor.on_peripheral_settings_event(packet(flags, 0x8f, 0)).await;
                             key(&mut processor, first_id, true).await;
                             embassy_time::MockDriver::get().advance(Duration::from_millis(500));
@@ -2512,7 +2552,8 @@ mod tests {
                 for left in 0..4 {
                     for right in 0..4 {
                         for (id, selected, sides) in KEYS {
-                            let mut processor = QubePointingModeProcessor::new(&keymap);
+                            let mut processor =
+                                QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                             processor
                                 .on_peripheral_settings_event(packet(0xc0, 0, left | right << 2))
                                 .await;
@@ -2540,7 +2581,7 @@ mod tests {
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 for retained_flags in [0, 0x40, 0x80, 0xc0] {
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(0xc0, 0, 0)).await;
                     key(&mut processor, 32, true).await;
                     key(&mut processor, 32, false).await;
@@ -2583,7 +2624,7 @@ mod tests {
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 for local in [31, 34] {
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(0xc0, 0x0f, 0)).await;
                     key(&mut processor, local, true).await;
                     key(&mut processor, local, false).await;
@@ -2604,7 +2645,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 processor.on_peripheral_settings_event(packet(0xc0, 0x0f, 0)).await;
                 key(&mut processor, 29, true).await;
                 key(&mut processor, 29, false).await;
@@ -2633,7 +2674,7 @@ mod tests {
                 for takeover in [false, true] {
                     for teardown in 0..4 {
                         keymap.deactivate_layer(4);
-                        let mut processor = QubePointingModeProcessor::new(&keymap);
+                        let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                         let mut settings = packet(0xc0, 1, 0);
                         settings.0[1] = 4 << 4;
                         processor.on_peripheral_settings_event(settings).await;
@@ -2686,7 +2727,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 let mut settings = packet(0, 1, 0);
                 settings.0[1] = 4 << 4;
                 processor.on_peripheral_settings_event(settings).await;
@@ -2719,7 +2760,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 for reset in 0..2 {
                     // Equal Side-origin values are not a Both-origin selection.
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(0xc0, 0x0f, 0)).await;
                     for id in [32, 35] {
                         key(&mut processor, id, true).await;
@@ -2740,7 +2781,7 @@ mod tests {
 
                     // A local replacement is independent; the residual shared
                     // selection still belongs to Both and resets on either bit.
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(0xc0, 0x0f, 0)).await;
                     for id in [29, 31] {
                         key(&mut processor, id, true).await;
@@ -2763,7 +2804,7 @@ mod tests {
                     );
                 }
                 for flags in [0x40, 0x80] {
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(flags, 0x0f, 0)).await;
                     let sticky_side = usize::from(flags == 0x80);
                     key(&mut processor, if sticky_side == 0 { 31 } else { 34 }, true).await;
@@ -2797,7 +2838,7 @@ mod tests {
                     (28, 31, [QubePointingMode::Sniper, QubePointingMode::Normal]),
                     (31, 28, [QubePointingMode::Sniper; 2]),
                 ] {
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     processor.on_peripheral_settings_event(packet(0, 0x0f, 0)).await;
                     key(&mut processor, first, true).await;
                     key(&mut processor, next, true).await;
@@ -2818,7 +2859,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 let mut layers = LayerChangeEvent::subscriber();
                 for reset in 0..2 {
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     let mut settings = packet(0xc0, 1, 0);
                     settings.0[1] = 4 << 4;
                     processor.on_peripheral_settings_event(settings).await;
@@ -2865,7 +2906,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 for change in 0..4 {
                     keymap.deactivate_layer(4);
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     let mut settings = packet(0xc0, 1, 0);
                     settings.0[1] = 4 << 4;
                     processor.on_peripheral_settings_event(settings).await;
@@ -2921,7 +2962,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 for action in [Action::LayerOn(4), Action::LayerToggleOnly(0), Action::LayerOff(4)] {
                     keymap.deactivate_layer(4);
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     let mut settings = packet(0xc0, 1, 0);
                     settings.0[1] = 4 << 4;
                     processor.on_peripheral_settings_event(settings).await;
@@ -2973,7 +3014,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 3>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 let mut settings = packet(0xc0, if timeout { 0x0f } else { 0x01 }, 0);
                 settings.0[1] = 4 << 4;
                 processor.on_peripheral_settings_event(settings).await;
@@ -3038,7 +3079,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 let mut settings = packet(0xc0, 0x0f, 0);
                 settings.0[1] = 4 << 4;
                 processor.on_peripheral_settings_event(settings).await;
@@ -3108,7 +3149,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 3>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 // Only Normal enables auto-layer motion: a latched override must
                 // still be able to reacquire its keys after the layer expires.
                 let mut settings = packet(0xc0, 1, 0);
@@ -3206,7 +3247,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 3>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 let mut settings = packet(0xc0, 0x01, 0);
                 settings.0[1] = 4 << 4;
                 processor.on_peripheral_settings_event(settings).await;
@@ -3241,6 +3282,329 @@ mod tests {
             });
         }
 
+        fn k04_mo_sequence(target: u8, transparent: bool, enabled: bool, tap_hold: bool) {
+            use crate::channel::USB_REPORT_CHANNEL;
+            use crate::event::{AsyncEventPublisher, AsyncPublishableEvent};
+            use crate::keyboard::Keyboard;
+            use crate::processor::PollingProcessor;
+            use embassy_futures::join::join;
+            use embassy_futures::select::{Either, select};
+            use embassy_time::with_timeout;
+            use rmk_types::connection::UsbState;
+
+            assert!(crate::ACTION_EVENT_SUB_SIZE >= 2, "requires actual K04 TOML");
+            block_on(async {
+                let mut layers = [[[KeyAction::Transparent; 2]]; 6];
+                let mo = if tap_hold {
+                    if target == 2 {
+                        crate::lt!(2, Space)
+                    } else {
+                        crate::lt!(5, Space)
+                    }
+                } else {
+                    KeyAction::Single(Action::LayerOn(target))
+                };
+                layers[0][0] = [mo, k!(D)];
+                layers[2][0][1] = k!(B);
+                layers[5][0][1] = k!(A);
+                layers[4][0] = [if transparent { KeyAction::Transparent } else { mo }, k!(Kc4)];
+                let mut data = KeymapData::<1, 2, 6>::new(layers);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 2>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                let mut settings = packet(0, if enabled { 0x8f } else { 0x0f }, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                assert!(keymap.is_layer_active(4));
+                crate::state::set_usb_state(UsbState::Configured);
+                USB_REPORT_CHANNEL.clear();
+                let sender = KeyboardEvent::publisher_async().unwrap();
+                sender.clear();
+                let mut actions = ActionEvent::subscriber();
+                let expected = Action::Key(KeyCode::Hid(if target == 5 {
+                    HidKeyCode::A
+                } else if enabled {
+                    HidKeyCode::B
+                } else {
+                    HidKeyCode::Kc4
+                }));
+                let scenario = async {
+                    Timer::after_millis(1).await;
+                    // Direct MO + next key are both ready before either worker runs.
+                    // LT instead resolves its actual hold through the keyboard timer.
+                    sender.publish_async(KeyboardEvent::key(0, 0, true)).await;
+                    if tap_hold {
+                        Timer::after_millis(600).await;
+                    }
+                    sender.publish_async(KeyboardEvent::key(0, 1, true)).await;
+                    let mo = with_timeout(Duration::from_millis(100), actions.next_event())
+                        .await
+                        .unwrap();
+                    assert_eq!(mo.action, Action::LayerOn(target));
+                    let first = with_timeout(Duration::from_millis(100), actions.next_event())
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        first.action, expected,
+                        "wrong FIRST key after MO({target}), transparent={transparent}, enabled={enabled}, LT={tap_hold}"
+                    );
+                    assert_eq!(
+                        keymap.is_layer_active(4),
+                        !enabled,
+                        "MO itself must remove only auto-owned layer"
+                    );
+                    // Release MO before the held ordinary key: release must retain
+                    // its press-time binding even though the resolved layer is gone.
+                    sender.publish_async(KeyboardEvent::key(0, 0, false)).await;
+                    sender.publish_async(KeyboardEvent::key(0, 1, false)).await;
+                    let mo_release = with_timeout(Duration::from_millis(100), actions.next_event())
+                        .await
+                        .unwrap();
+                    assert_eq!(mo_release.action, Action::LayerOn(target));
+                    assert!(!mo_release.keyboard_event.pressed);
+                    let release = with_timeout(Duration::from_millis(100), actions.next_event())
+                        .await
+                        .unwrap();
+                    assert_eq!(release.action, expected, "held key release must use cached action");
+                    assert!(!release.keyboard_event.pressed);
+                    Timer::after_millis(2).await;
+                    assert_eq!(keymap.active_layer(), if enabled { 0 } else { 4 });
+                    // No new motion: neither key release nor timer tick reactivates.
+                    Timer::after_millis(60).await;
+                    assert_eq!(keymap.active_layer(), if enabled { 0 } else { 4 });
+                };
+                assert!(matches!(
+                    select(join(keyboard.run(), processor.polling_loop()), scenario).await,
+                    Either::Second(())
+                ));
+                if enabled {
+                    assert_eq!(processor.active_auto_layer, QUBE_AUTO_LAYER_NONE);
+                }
+            });
+        }
+
+        #[test]
+        fn k04_mo_other_layer_first_key_uses_new_layer_without_scheduler_gap() {
+            for target in [2, 5] {
+                for transparent in [false, true] {
+                    k04_mo_sequence(target, transparent, true, false);
+                }
+            }
+        }
+
+        #[test]
+        fn k04_mo_option_off_preserves_auto_layer_and_cached_releases() {
+            for target in [2, 5] {
+                for transparent in [false, true] {
+                    k04_mo_sequence(target, transparent, false, false);
+                }
+            }
+        }
+
+        #[test]
+        fn k04_mo_resolved_layer_tap_hold_deactivates_before_next_key() {
+            for target in [2, 5] {
+                for transparent in [false, true] {
+                    k04_mo_sequence(target, transparent, true, true);
+                }
+            }
+        }
+
+        #[test]
+        fn k04_mo_same_layer_ownership_precedes_expired_poll() {
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                let mut data = KeymapData::<1, 1, 6>::new([[[KeyAction::Single(Action::LayerOn(4))]]; 6]);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                let mut settings = packet(0, 0x8f, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+                processor.last_auto_motion_ms = now_ms_u32().wrapping_sub(4000);
+                // Poll is allowed to win the select over pending ActionEvents.
+                processor.poll().await;
+                assert!(
+                    keymap.is_layer_active(4),
+                    "MO(4) must own layer before delayed action delivery"
+                );
+            });
+        }
+
+        #[cfg(feature = "ergohaven_layer_cycling")]
+        #[test]
+        fn k04_mo_other_after_manual_cycle_keeps_manual_auto_layer() {
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                let mut data = KeymapData::<1, 1, 6>::new([[[KeyAction::Single(Action::LayerOn(2))]]; 6]);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                let mut settings = packet(0, 0x8f, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                keymap.activate_layer(5);
+                assert!(keymap.cycle_layer(false, KeyboardEventSource::key_pos(0, 0)));
+                assert_eq!(keymap.active_layer(), 4);
+                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+                assert!(keymap.is_layer_active(4), "MO must not remove manually selected layer");
+            });
+        }
+
+        #[test]
+        fn k04_mo_other_after_external_off_keeps_manual_reactivation() {
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                let mut data = KeymapData::<1, 1, 6>::new([[[KeyAction::Single(Action::LayerOn(2))]]; 6]);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                let mut settings = packet(0, 0x8f, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                keymap.deactivate_layer(4);
+                // No subscriber runs between external off and manual reactivation.
+                keymap.activate_layer(4);
+                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+                assert!(
+                    keymap.is_layer_active(4),
+                    "MO must preserve externally reactivated manual layer"
+                );
+            });
+        }
+
+        #[test]
+        fn k04_mo_press_release_without_typing_does_not_restore_auto_layer() {
+            use crate::event::EventSubscriber;
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                for target in [2, 5] {
+                    for transparent in [false, true] {
+                        let mo = KeyAction::Single(Action::LayerOn(target));
+                        let mut layers = [[[KeyAction::Transparent]]; 6];
+                        layers[0][0][0] = mo;
+                        if !transparent {
+                            layers[4][0][0] = mo;
+                        }
+                        let mut data = KeymapData::<1, 1, 6>::new(layers);
+                        let mut behavior = BehaviorConfig::default();
+                        let positional = PositionalConfig::<1, 1>::default();
+                        let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                        let mut keyboard = Keyboard::new(&keymap);
+                        let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                        let mut settings = packet(0, 0x8f, 0);
+                        settings.0[1] = 4 << 4;
+                        processor.on_peripheral_settings_event(settings).await;
+                        processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                        let mut actions = ActionEvent::subscriber();
+                        for pressed in [true, false] {
+                            keyboard.process_inner(KeyboardEvent::key(0, 0, pressed)).await;
+                            // Inspect before delivering the queued ActionEvent.
+                            assert!(!keymap.is_layer_active(4));
+                            assert_eq!(keymap.active_layer(), if pressed { target } else { 0 });
+                            let action = actions.next_event().await;
+                            assert_eq!(action.action, Action::LayerOn(target));
+                            processor.on_action_event(action).await;
+                        }
+                        processor.poll().await;
+                        assert_eq!(keymap.active_layer(), 0);
+                    }
+                }
+            });
+        }
+
+        #[test]
+        fn k04_mo_default_processor_remains_opted_out() {
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                let mut data = KeymapData::<1, 1, 6>::new([[[KeyAction::Single(Action::LayerOn(2))]]; 6]);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut settings = packet(0, 0x8f, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+                assert!(
+                    keymap.is_layer_active(4),
+                    "non-K04 users must not gain the synchronous policy"
+                );
+            });
+        }
+
+        #[test]
+        fn k04_mo_manual_toggle_before_subscriber_and_timer_preserves_manual_owner() {
+            use crate::keyboard::Keyboard;
+            block_on(async {
+                let mut data = KeymapData::<1, 1, 6>::new([[[KeyAction::Single(Action::LayerToggle(4))]]; 6]);
+                let mut behavior = BehaviorConfig::default();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                let mut settings = packet(0, 0x8f, 0);
+                settings.0[1] = 4 << 4;
+                processor.on_peripheral_settings_event(settings).await;
+                processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                // TG(4) off and back on, all before subscriber delivery.
+                for pressed in [true, false, true, false] {
+                    keyboard.process_inner(KeyboardEvent::key(0, 0, pressed)).await;
+                }
+                assert!(keymap.is_layer_active(4));
+                processor.last_auto_motion_ms = now_ms_u32().wrapping_sub(4000);
+                processor.poll().await;
+                assert!(keymap.is_layer_active(4));
+                assert!(!processor.auto_layer_self_activated);
+            });
+        }
+
+        #[test]
+        fn k04_mo_teardown_disarms_synchronous_owner_without_timeout_feature() {
+            for settings_teardown in [false, true] {
+                block_on(async {
+                    let mut data = KeymapData::<1, 1, 6>::new([[[k!(A)]]; 6]);
+                    let mut behavior = BehaviorConfig::default();
+                    let positional = PositionalConfig::<1, 1>::default();
+                    let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
+                    let mut settings = packet(0, 0x8f, 0);
+                    settings.0[1] = 4 << 4;
+                    processor.on_peripheral_settings_event(settings).await;
+                    processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 32, 0);
+                    assert!(keymap.is_layer_active(4));
+                    if settings_teardown {
+                        settings.0[1] = 0;
+                        processor.on_peripheral_settings_event(settings).await;
+                    } else {
+                        processor.last_auto_motion_ms = now_ms_u32().wrapping_sub(4000);
+                        processor.poll().await;
+                    }
+                    assert!(!keymap.is_layer_active(4));
+                    assert_eq!(processor.active_auto_layer, QUBE_AUTO_LAYER_NONE);
+                    assert!(
+                        !keymap.pointing_auto_layer_handoff_changed(),
+                        "teardown must disarm, not leave a stale owner acknowledgement"
+                    );
+                });
+            }
+        }
+
         // Full generated subscriber + polling executor, not a handler dispatcher, preserved below.
         // Both workers are cancelled by select before inspecting borrowed state.
         #[cfg(feature = "k04_standalone_timeout_14")]
@@ -3271,7 +3635,7 @@ mod tests {
                 let positional = PositionalConfig::<1, 4>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 let mut keyboard = Keyboard::new(&keymap);
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 crate::state::set_usb_state(UsbState::Configured);
                 USB_REPORT_CHANNEL.clear();
                 let sender = KeyboardEvent::publisher_async().unwrap();
@@ -3455,7 +3819,7 @@ mod tests {
                 let positional = PositionalConfig::<1, 9>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 let mut keyboard = Keyboard::new(&keymap);
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 let sender = KeyboardEvent::publisher_async().unwrap();
                 sender.clear();
                 let mut actions = ActionEvent::subscriber();
@@ -3565,7 +3929,7 @@ mod tests {
                 crate::state::set_usb_state(rmk_types::connection::UsbState::Configured);
                 for (touch, ball) in [(2, 1), (3, 0)] {
                     USB_REPORT_CHANNEL.clear();
-                    let mut processor = QubePointingModeProcessor::new(&keymap);
+                    let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                     // Tagged state differs from legacy Z=1/Z=2 click pulses.
                     processor.on_pointing_event(event(touch, 0, 0, 0x101)).await;
                     expect_mouse(1, 0, 0);
@@ -3591,7 +3955,7 @@ mod tests {
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 crate::state::set_usb_state(rmk_types::connection::UsbState::Configured);
                 USB_REPORT_CHANNEL.clear();
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 processor.on_pointing_event(event(2, 0, 0, 0x101)).await;
                 expect_mouse(1, 0, 0);
                 processor.on_pointing_event(event(3, 0, 0, 0x101)).await;
@@ -3622,7 +3986,7 @@ mod tests {
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
                 crate::state::set_usb_state(rmk_types::connection::UsbState::Configured);
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 for button in [1, 2] {
                     USB_REPORT_CHANNEL.clear();
                     processor.on_pointing_event(event(2, 0, 0, button)).await;
@@ -3927,7 +4291,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 2>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
             let timeout = u64::from(processor.settings.auto_layer_timeout_ms());
@@ -3964,7 +4328,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
             processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 1, 0);
@@ -3993,7 +4357,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<10, 6>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
             let timeout = u64::from(processor.settings.auto_layer_timeout_ms());
@@ -4084,7 +4448,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
             processor.sync_auto_layer_for_motion(QubePointingMode::Normal, TEST_BALL_SOURCE, 1, 0);
@@ -4116,7 +4480,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4147,7 +4511,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4173,7 +4537,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 2>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4254,7 +4618,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4305,7 +4669,7 @@ mod tests {
                 let mut behavior = BehaviorConfig::default();
                 let positional = PositionalConfig::<1, 1>::default();
                 let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-                let mut processor = QubePointingModeProcessor::new(&keymap);
+                let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
                 processor.settings.auto_layer = TEST_AUTO_LAYER;
                 processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4349,7 +4713,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL | (1 << QUBE_AUTO_FLAG_DEACTIVATE_ON_KEY_BIT);
 
@@ -4385,7 +4749,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
 
@@ -4417,7 +4781,7 @@ mod tests {
             let mut behavior = BehaviorConfig::default();
             let positional = PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut processor = QubePointingModeProcessor::new(&keymap);
+            let mut processor = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             processor.settings.auto_layer = TEST_AUTO_LAYER;
             processor.settings.auto_flags = TEST_AUTO_FLAGS_NORMAL;
 
@@ -5383,7 +5747,7 @@ mod tests {
             let mut data = KeymapData::<1, 4, 1>::new([[[k!(LShift), k!(A), k!(Right), k!(Again)]]]);
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let mut keyboard = Keyboard::new(&keymap);
-            let mut pointing = QubePointingModeProcessor::new(&keymap);
+            let mut pointing = QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff();
             pointing.settings.mode[0] = QubePointingMode::Text;
             let motion = PointingEvent {
                 device_id: 0,
