@@ -3283,14 +3283,15 @@ mod tests {
         }
 
         fn k04_mo_sequence(target: u8, transparent: bool, enabled: bool, tap_hold: bool) {
-            use crate::channel::USB_REPORT_CHANNEL;
-            use crate::event::{AsyncEventPublisher, AsyncPublishableEvent};
-            use crate::keyboard::Keyboard;
-            use crate::processor::PollingProcessor;
             use embassy_futures::join::join;
             use embassy_futures::select::{Either, select};
             use embassy_time::with_timeout;
             use rmk_types::connection::UsbState;
+
+            use crate::channel::USB_REPORT_CHANNEL;
+            use crate::event::{AsyncEventPublisher, AsyncPublishableEvent};
+            use crate::keyboard::Keyboard;
+            use crate::processor::PollingProcessor;
 
             assert!(crate::ACTION_EVENT_SUB_SIZE >= 2, "requires actual K04 TOML");
             block_on(async {

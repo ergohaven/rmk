@@ -1,9 +1,7 @@
 use core::cell::RefCell;
 
-use rmk_types::action::Action;
-
 use embassy_time::Duration;
-use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
+use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
