@@ -89,6 +89,12 @@ macro_rules! phenom {
                 let remote = crate::role::matrix_config(!is_right, ROW, COL);
                 let offset = if is_right { (ROW / 2) as u8 } else { 0 };
                 let mut encoder = encoder_0;
+                use ::rmk::types::protocol::rynk::ergohaven::FirmwareTarget;
+                let host_service = host_service.with_firmware_target(if crate::IS_RIGHT {
+                    FirmwareTarget::Peripheral(0)
+                } else {
+                    FirmwareTarget::Central
+                });
                 let mut usb_transport = ::rmk::usb::UsbTransport::new(driver, rmk_config.device_config)
                     .with_host_service(&host_service);
                 {
