@@ -1,10 +1,6 @@
 name: Publish
 
 on:
-  # `push`, not `pull_request`: the environment only allows protected branches,
-  # and a pull_request run's ref is `refs/pull/N/merge`, which is not one.
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -17,36 +13,19 @@ jobs:
   # Runs before the approval gate and without a token, so what you approve is a
   # checked plan.
   plan:
-    # Merging a release PR is open to any maintainer; a manual dispatch is not.
-    if: github.event_name != 'workflow_dispatch' || github.actor == 'HaoboGu'
+    # This publishes Rust crates, not Ergohaven keyboard firmware assets.
+    if: github.actor == 'HaoboGu' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       release: ${{ steps.gate.outputs.release }}
     steps:
       - uses: actions/checkout@v6
 
       - id: gate
-        name: Publish only a merged release PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          source .github/ci/_lib.sh
-          # Ask which PR this commit came from: squash, merge and rebase each
-          # write a different message, so matching on the message is fragile.
-          branch=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].head.ref // ""')
-          if [ "$branch" = "$RELEASE_BRANCH" ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            echo "not a release PR merge (head branch: ${branch:-none})"
-          fi
+        name: Select authorized manual crate publication
+        run: echo 'release=true' >> "$GITHUB_OUTPUT"
 
       - name: Summarise what will be published
         if: steps.gate.outputs.release == 'true'
