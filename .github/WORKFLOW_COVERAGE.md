@@ -10,8 +10,8 @@ disabled; the release notification does not build anything.
 Use a clean checkout of the exact source commit you intend to release. Prepare
 firmware version metadata in the source first; an archive name cannot change the
 version reported by its firmware. Use the public `MAJOR.MINOR` name unless a
-patch version is explicitly intended. `0.4` below is the version in the source
-when this command was introduced; replace it with the version in your checkout.
+patch version is explicitly intended. Replace the example `0.5` below with the
+version in your checkout when preparing a subsequent release.
 
 On Linux, install Python 3.11+ with `PyYAML==6.0.3`, the checkout's Rust toolchains
 with `thumbv7em-none-eabihf`, `flip-link`, ARM GNU GCC/binutils and newlib, and
@@ -22,12 +22,12 @@ paths. Supply a trusted local copy of Microsoft's `uf2conv.py` and its sibling
 it does not download tools or look for a connected keyboard.
 
 ```sh
-python3 scripts/release_firmware.py --version 0.4 --plan
-python3 scripts/release_firmware.py --version 0.4 \
+python3 scripts/release_firmware.py --version 0.5 --plan
+python3 scripts/release_firmware.py --version 0.5 \
   --uf2conv /path/to/uf2/uf2conv.py \
   --target-dir /path/to/cargo-cache \
-  --output /path/to/new/rmk-v0.4
-(cd /path/to/new/rmk-v0.4 && sha256sum --check SHA256SUMS.txt)
+  --output /path/to/new/rmk-v0.5
+(cd /path/to/new/rmk-v0.5 && sha256sum --check SHA256SUMS.txt)
 ```
 
 The plan is read-only. Add `--profile NAME` (for example `k03` or `k04_qube_mini`)

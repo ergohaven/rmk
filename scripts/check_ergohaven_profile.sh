@@ -651,27 +651,27 @@ mapfile -t build_scripts < <(
 for file in "${build_scripts[@]}"; do
     if [[ "$file" == "keyboards/k04/build.rs" ]]; then
         rg -q 'const STANDALONE_RELEASE_VERSION: &str = "0\.4";' "$file" \
-            || fail "$file: K:04 Standalone release version must be 0.4"
+            || fail "$file: K:04 Standalone release version must be 0.5"
         rg -q 'const STANDALONE_FIRMWARE_VERSION: &str = "0\.4\.0";' "$file" \
-            || fail "$file: K:04 Standalone numeric firmware version must be 0.4.0"
-        rg -q 'const STANDALONE_FIRMWARE_VERSION_BCD: &str = "0x0400";' "$file" \
-            || fail "$file: K:04 Standalone BCD firmware version must be 0x0400"
+            || fail "$file: K:04 Standalone numeric firmware version must be 0.5.0"
+        rg -q 'const STANDALONE_FIRMWARE_VERSION_BCD: &str = "0x0500";' "$file" \
+            || fail "$file: K:04 Standalone BCD firmware version must be 0x0500"
         rg -q 'const QUBE_FIRMWARE_VERSION: &str = "0\.4\.0";' "$file" \
-            || fail "$file: K:04 Qube firmware version must be 0.4.0"
-        rg -q 'const QUBE_FIRMWARE_VERSION_BCD: &str = "0x0400";' "$file" \
-            || fail "$file: K:04 Qube BCD firmware version must be 0x0400"
+            || fail "$file: K:04 Qube firmware version must be 0.5.0"
+        rg -q 'const QUBE_FIRMWARE_VERSION_BCD: &str = "0x0500";' "$file" \
+            || fail "$file: K:04 Qube BCD firmware version must be 0x0500"
         rg -q 'const QUBE_RELEASE_VERSION: &str = "0\.4";' "$file" \
-            || fail "$file: K:04 Qube release version must be 0.4"
+            || fail "$file: K:04 Qube release version must be 0.5"
     elif [[ "$file" == "keyboards/k03/build.rs" || "$file" == "keyboards/imperial44/build.rs" || \
             "$file" == "keyboards/op36/build.rs" || "$file" == "keyboards/velvet/build.rs" ]]; then
         rg -q 'const FIRMWARE_VERSION: &str = "0\.4\.0";' "$file" \
-            || fail "$file: firmware version must be 0.4.0"
-        rg -q 'const FIRMWARE_VERSION_BCD: &str = "0x0400";' "$file" \
-            || fail "$file: BCD firmware version must be 0x0400"
+            || fail "$file: firmware version must be 0.5.0"
+        rg -q 'const FIRMWARE_VERSION_BCD: &str = "0x0500";' "$file" \
+            || fail "$file: BCD firmware version must be 0x0500"
     elif [[ "$file" == "keyboards/classic_qube/build.rs" ]]; then
         rg -Fq 'let encoder_profile = matches!(product_id, 0x0044 | 0x0070);' "$file" \
             || fail "$file: K03 and Imperial44 Qube must select the encoder profile"
-        python3 - "$file" <<'PY' || fail "$file: both Qube version branches must be 0.4.0/0x0400"
+        python3 - "$file" <<'PY' || fail "$file: both Qube version branches must be 0.5.0/0x0500"
 import pathlib
 import re
 import sys
@@ -683,7 +683,7 @@ branches = re.search(
 )
 assert branches, "missing classic Qube version selector"
 for branch in branches.groups():
-    assert '("0.4.0", "0x0400")' in branch, "stale classic Qube version branch"
+    assert '("0.5.0", "0x0500")' in branch, "stale classic Qube version branch"
 PY
         rg -Fq 'cargo:rustc-env=RMK_FIRMWARE_VERSION={version}' "$file" \
             || fail "$file: selected firmware version is not exported"
@@ -704,7 +704,7 @@ mapfile -t vial_definitions < <(
         done
 )
 for file in "${vial_definitions[@]}"; do
-    expected_version="0.4"
+    expected_version="0.5"
     # Phenom RMK distribution is paused; preserve its manual-build identity.
     [[ "$file" == keyboards/phenom/* ]] && expected_version="0.3.0"
     jq -e '.manufacturer == "Ergohaven"' "$file" >/dev/null \

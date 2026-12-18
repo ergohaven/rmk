@@ -53,15 +53,15 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_local_plan_is_the_full_public_inventory(self):
-        result = subprocess.run([sys.executable, RELEASE, '--plan', '--version', '0.4'],
+        result = subprocess.run([sys.executable, RELEASE, '--plan', '--version', '0.5'],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         profiles = json.loads(result.stdout)
         self.assertEqual({row['archive'] for row in profiles},
-                         {f'{asset}-v0.4.zip' for asset in EXPECTED_ASSETS})
+                         {f'{asset}-v0.5.zip' for asset in EXPECTED_ASSETS})
         self.assertEqual(len(profiles), 14)
         self.assertEqual(sum(len(row['roles']) for row in profiles), 35)
-        velvet = next(row for row in profiles if row['archive'] == 'velvet-v0.4.zip')
+        velvet = next(row for row in profiles if row['archive'] == 'velvet-v0.5.zip')
         self.assertEqual({role['bin']: role['file'] for role in velvet['roles']}, {
             'central': 'velvet_standalone_right_main.uf2',
             'peripheral': 'velvet_standalone_left_peripheral.uf2',
@@ -75,21 +75,21 @@ class LocalReleaseTests(unittest.TestCase):
             'right': ['--no-default-features', '--features', 'qube-half,universal_mac_iso'],
         })
         for profile in profiles:
-            qube = profile['archive'].endswith('-qube-v0.4.zip')
+            qube = profile['archive'].endswith('-qube-v0.5.zip')
             self.assertEqual({role['bin'] for role in profile['roles']},
                              {'qube', 'left', 'right'} if qube else {'central', 'peripheral'})
             for role in profile['roles']:
                 self.assertEqual(role['base'], 0x1000 if role['bin'] == 'qube' else 0x26000)
                 self.assertEqual(role['limit'], 0xCC000)
                 self.assertEqual(role['family'], 0xADA52840)
-        for version in ('0.4.0', '0.5', 'v0.4'):
+        for version in ('0.5.0', '0.4', 'v0.5'):
             rejected = subprocess.run([sys.executable, RELEASE, '--plan', '--version', version],
                                       cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0, version)
             self.assertIn('version', rejected.stderr)
 
     def test_uf2_rejects_bad_payload_address_and_storage_overlap(self):
-        role = release.release_plan('0.4')[0]['roles'][0]
+        role = release.release_plan('0.5')[0]['roles'][0]
         image, raw = images(role)
         release.verify_uf2(image, raw, role)
         for offset in (12, 72, 32 + 256, 512 + 32 + 4, 1023):
@@ -117,7 +117,7 @@ class LocalReleaseTests(unittest.TestCase):
             converter.touch()
             (temp / 'uf2families.json').touch()
             output = temp / 'release'
-            argv = [str(RELEASE), '--version', '0.4', '--uf2conv', str(converter),
+            argv = [str(RELEASE), '--version', '0.5', '--uf2conv', str(converter),
                     '--target-dir', str(temp / 'cache'), '--output', str(output)]
             with patch.object(sys, 'argv', argv), patch.object(release, 'clean_source', return_value=commit), \
                     patch.object(release, 'build_profile', side_effect=fake_build) as builder:
@@ -130,9 +130,9 @@ class LocalReleaseTests(unittest.TestCase):
             manifest = json.loads((output / 'manifest.json').read_text())
             self.assertTrue(manifest['complete'])
             self.assertEqual(manifest['source_sha'], commit)
-            self.assertEqual(manifest['tag'], 'v0.4')
+            self.assertEqual(manifest['tag'], 'v0.5')
             packages = manifest['profile_packages']
-            self.assertEqual({p['archive'] for p in packages}, {f'{slug}-v0.4.zip' for slug in EXPECTED_ASSETS})
+            self.assertEqual({p['archive'] for p in packages}, {f'{slug}-v0.5.zip' for slug in EXPECTED_ASSETS})
             self.assertEqual(sum(len(p['uf2_sha256']) for p in packages), 35)
             for package in packages:
                 checksums = package['uf2_sha256']

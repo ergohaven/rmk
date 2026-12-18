@@ -19,6 +19,8 @@ PHENOM_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/phenom_accepted_d
 K04_BASELINE = json.loads((ROOT / '.github/scripts/fixtures/k04_followon_descriptors.json').read_text())
 PAUSED_PHENOM = json.loads((ROOT / '.github/scripts/fixtures/paused_phenom_profiles.json').read_text())
 RELEASE = json.loads((ROOT / '.github/scripts/fixtures/release_identity.json').read_text())
+CURRENT_RELEASE = '0.5'
+RELEASE_BASE = '31e6133ef5ba36f6670289af946b772244618f66'
 RETIRED = json.loads((ROOT / '.github/scripts/fixtures/retired_language_helpers.json').read_text())
 GEOMETRY = ['Universal Symbols geometry', 'ANSI', 'ISO']
 ISO_FEATURES = {'universal_symbols_iso', 'universal_symbols_iso_bit0', 'universal_symbols_iso_bit1'}
@@ -27,9 +29,23 @@ OFFICIAL_BASELINE_ROWS = {job: [row for row in entries if not row['output_name']
                           for job, entries in BASELINE['rows'].items()}
 
 
+def before_current_release(path, payload=None):
+    current = (ROOT / path).read_bytes() if payload is None else payload
+    if path not in RELEASE['descriptor_hashes']:
+        return current
+    definition = json.loads(current)
+    assert definition['firmware']['version'] == definition['firmwareVersion'] == CURRENT_RELEASE, path
+    previous, count = re.subn(
+        rb'("(?:version|firmwareVersion)"\s*:\s*")' + re.escape(CURRENT_RELEASE.encode()) + rb'(")',
+        lambda match: match[1] + RELEASE['public_version'].encode() + match[2], current)
+    assert count == 2, path
+    assert previous == subprocess.check_output(['git', 'show', RELEASE_BASE + ':' + path], cwd=ROOT), path
+    return previous
+
+
 def before_release_identity(path, payload=None):
     """Reverse only the two public version fields; keep historical guards intact."""
-    current = (ROOT / path).read_bytes() if payload is None else payload
+    current = before_current_release(path, payload)
     if path in RETIRED['descriptors']:
         record = RETIRED['descriptors'][path]
         assert hashlib.sha256(current).hexdigest() == record['sha256'], path
@@ -122,7 +138,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
         self.assertEqual(RETIRED['reserved_user_ids'], [56, 57, 58, 59])
         for path in sorted(paths):
             with self.subTest(path=path):
-                current = json.loads((ROOT / path).read_bytes())
+                current = json.loads(before_current_release(path))
                 original = json.loads(subprocess.check_output(
                     ['git', 'show', RETIRED['source_base'] + ':' + path], cwd=ROOT))
                 self.assertEqual([entry['name'] for entry in original['customKeycodes'][56:60]],
@@ -151,7 +167,7 @@ class WorkflowUniversalSymbolsTests(unittest.TestCase):
     def test_release_identity_rejects_version_and_non_version_mutations(self):
         for path in RELEASE['descriptor_hashes']:
             current = (ROOT / path).read_bytes()
-            for mutant in (current.replace(b'"0.4"', b'"0.5"', 1),
+            for mutant in (current.replace(b'"0.5"', b'"0.4"', 1),
                            current.replace(b'"layouts"', b'"changed_layouts"', 1)):
                 self.assertNotEqual(mutant, current)
                 with self.subTest(path=path), self.assertRaises(AssertionError):

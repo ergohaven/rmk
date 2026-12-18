@@ -27,8 +27,8 @@ fn main() {
         !vial || std::env::var_os("CARGO_FEATURE_VIAL_STANDALONE").is_some(),
         "Vial requires vial_standalone to preserve standalone build options"
     );
-    const FIRMWARE_VERSION: &str = "0.4.0";
-    const FIRMWARE_VERSION_BCD: &str = "0x0400";
+    const FIRMWARE_VERSION: &str = "0.5.0";
+    const FIRMWARE_VERSION_BCD: &str = "0x0500";
 
     println!("cargo:rerun-if-changed=vial.json");
     println!("cargo:rerun-if-changed=keyboard.toml");
