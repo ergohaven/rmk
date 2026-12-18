@@ -1586,6 +1586,8 @@ impl<'a> Keyboard<'a> {
             return;
         }
 
+        self.keymap.process_pointing_auto_layer_handoff(action, event.pressed);
+
         publish_event_async(ActionEvent {
             action,
             keyboard_event: event,

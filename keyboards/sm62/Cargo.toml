@@ -1,0 +1,50 @@
+[package]
+name = "sm62"
+description = "SM62 (Space Mission 62) RMK firmware (RP2040)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+autotests = false
+autobenches = false
+autoexamples = false
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "sm62"
+path = "src/main.rs"
+
+[dependencies]
+heapless = "0.9"
+
+defmt = "1.0"
+defmt-rtt = "1"
+cortex-m = "0.7"
+cortex-m-rt = "0.7.5"
+static_cell = "2"
+embassy-sync = "0.8"
+
+embassy-futures = { version = "0.1", features = ["defmt"] }
+embassy-executor = { version = "0.10", features = ["executor-thread", "platform-cortex-m", "defmt"] }
+embassy-rp = { version = "0.10", features = ["critical-section-impl", "defmt", "rp2040", "time-driver"] }
+embassy-time = { version = "0.5", features = ["defmt"] }
+
+portable-atomic = { version = "1", features = ["critical-section"] }
+panic-probe = { version = "1", features = ["print-defmt"] }
+
+rmk = { path = "../../rmk", default-features = false, features = [
+    "defmt",
+    "ergohaven_rynk",
+    "rp2040",
+    "split",
+    "storage",
+    "watchdog",
+] }
+
+[build-dependencies]
+const-gen = "1.6"
+xz2 = "0.1"
+
+[package.metadata.rmk]
+boards = ["sm62"]

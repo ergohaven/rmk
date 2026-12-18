@@ -17,6 +17,11 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
     // those away on other chips.
     let _ = dfu;
 
+    // `[chip.rp2040] flash_size` sizes the internal QSPI flash; refuse it on other series.
+    if hardware.chip_config.flash_size.is_some() && hardware.chip.series != ChipSeries::Rp2040 {
+        panic!("[chip.{}] flash_size is only supported on rp2040", hardware.chip.chip);
+    }
+
     let storage_config = hardware.storage.as_ref().map(|storage| {
         let num_sectors = storage.num_sectors;
         let _start_addr = storage.start_addr;
@@ -122,9 +127,22 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
             }
             #[cfg(not(feature = "dfu_rp"))]
             {
-                hardware.storage.as_ref().map(|_| {
+                hardware.storage.as_ref().map(|storage| {
+                    let flash_size = hardware.chip_config.flash_size.map(|v| v as usize).unwrap_or(2 * 1024 * 1024);
+                    // Catch "storage outside the flash" at build time — it does not panic
+                    // at runtime and the board drops into a reset loop. A start_addr of 0
+                    // means "the last N sectors", which is always in range.
+                    if storage.start_addr != 0 {
+                        let end = storage.start_addr + storage.num_sectors as usize * 4096;
+                        if end > flash_size {
+                            panic!(
+                                "RP2040 storage at 0x{:X} + {} sectors (ends 0x{:X}) exceeds flash_size 0x{:X}; set [chip.rp2040] flash_size",
+                                storage.start_addr, storage.num_sectors, end, flash_size
+                            );
+                        }
+                    }
                     quote! {
-                        const FLASH_SIZE: usize = 2 * 1024 * 1024;
+                        const FLASH_SIZE: usize = #flash_size;
                         let storage_partition = ::embassy_rp::flash::Flash::<_, ::embassy_rp::flash::Async, FLASH_SIZE>::new(
                             p.FLASH, p.DMA_CH1, Irqs,
                         );

@@ -1,4 +1,4 @@
-"""Ordinary firmware dispatch is not a release-qualification run."""
+"""Preserve the full job payloads behind explicit crate qualification."""
 import copy
 import json
 import os
@@ -10,8 +10,7 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-RELEASE = "${{ inputs.full-validation == true || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}"
-ARTIFACT = "github.event_name == 'workflow_dispatch' || inputs.full-validation == true || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+RELEASE = '${{ inputs.full-validation == true }}'
 
 
 def workflow(name):
@@ -32,19 +31,24 @@ class SimpleBuildTests(unittest.TestCase):
                          [row for row in old_rows if row['keyboard'] != 'phenom'])
         restored = copy.deepcopy(current)
         restored['jobs']['build']['strategy']['matrix']['include'].extend(fixture['rows'])
+        # Reverse only the entrypoint and job gates that changed for local release.
+        restored[True] = original[True]
+        restored['jobs']['plan']['if'] = original['jobs']['plan']['if']
+        restored['jobs']['plan']['steps'][-1]['env'] = original['jobs']['plan']['steps'][-1]['env']
+        for owner in ('build', 'build-qube'):
+            self.assertEqual(restored['jobs'][owner].pop('needs'), ['plan'])
+            restored['jobs'][owner]['if'] = original['jobs'][owner]['if']
+        restored['jobs']['complete']['if'] = original['jobs']['complete']['if']
         self.assertEqual(restored, original)
         for row in fixture['rows']:
             self.assertTrue((ROOT / 'keyboards' / row['keyboard'] / row['keyboard_toml']).is_file())
             self.assertTrue((ROOT / 'keyboards' / row['keyboard'] / row['vial_json']).is_file())
 
-    def test_manual_build_has_only_the_two_existing_keyboard_matrices(self):
+    def test_reusable_firmware_build_keeps_secrets_out_of_compile_jobs(self):
         jobs = workflow('build.yml')['jobs']
-        self.assertEqual(jobs['plan']['if'], "github.event_name != 'workflow_dispatch'")
-        self.assertEqual(jobs['complete']['if'], "${{ always() && github.event_name != 'workflow_dispatch' }}")
+        self.assertNotIn('if', jobs['plan'])
         for owner in ('build', 'build-qube'):
             job = jobs[owner]
-            self.assertNotIn('needs', job)
-            self.assertEqual(job['if'], ARTIFACT)
             self.assertNotIn('container', job)
             for step in job['steps']:
                 self.assertFalse(any(command in step.get('run', '') for command in
@@ -54,16 +58,14 @@ class SimpleBuildTests(unittest.TestCase):
             self.assertEqual(jobs[owner]['if'], "needs.plan.outputs.run == 'true'")
             self.assertEqual(jobs[owner]['needs'], ['plan'])
 
-    def test_release_call_and_tag_are_explicit_and_automatic_push_stays_cheap(self):
+    def test_reusable_release_validation_is_selected_by_explicit_input(self):
         for name in ('build.yml', 'ci.yml'):
             data = workflow(name)
             events = data.get('on', data.get(True))
-            self.assertEqual(events['push'], {'branches': ['main'], 'tags': ['v*']})
+            self.assertEqual(set(events), {'workflow_call'})
             self.assertEqual(events['workflow_call']['inputs']['full-validation']['default'], True)
             self.assertEqual(data['jobs']['plan']['steps'][-1]['env'], {'FULL_VALIDATION': RELEASE})
             self.assertEqual(data['permissions'], {'contents': 'read'})
-        events = workflow('ci.yml')
-        self.assertNotIn('workflow_dispatch', events.get('on', events.get(True)))
 
     def test_real_release_selector_writes_both_boolean_values_without_network(self):
         for name in ('build.yml', 'ci.yml'):
@@ -100,6 +102,16 @@ class SimpleBuildTests(unittest.TestCase):
         restored['jobs'].pop('validate-release')
         restored['jobs'].pop('validate-firmware')
         restored['jobs']['publish']['needs'] = 'plan'
+        self.assertEqual(current[True], {'workflow_dispatch': None})
+        self.assertEqual(jobs['plan']['if'], "github.actor == 'HaoboGu' && github.ref == 'refs/heads/main'")
+        self.assertEqual(jobs['plan']['permissions'], {'contents': 'read'})
+        gate = jobs['plan']['steps'][1]
+        self.assertEqual(gate['run'], '''echo 'release=true' >> "$GITHUB_OUTPUT"''')
+        self.assertNotIn('env', gate)
+        restored[True] = original[True]
+        restored['jobs']['plan']['if'] = original['jobs']['plan']['if']
+        restored['jobs']['plan']['permissions'] = original['jobs']['plan']['permissions']
+        restored['jobs']['plan']['steps'][1] = original['jobs']['plan']['steps'][1]
         self.assertEqual(restored, original)
 
 

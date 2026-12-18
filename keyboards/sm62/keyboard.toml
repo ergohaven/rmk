@@ -1,0 +1,104 @@
+# SM62 (Space Mission 62) — RP2040, USB-only, 62 keys.
+[keyboard]
+name = "SM62"
+product_name = "SM62"
+vendor_id = 0xE126
+product_id = 0x00B2
+manufacturer = "Ergohaven"
+chip = "rp2040"
+
+[host]
+vial_enabled = false
+rynk_enabled = true
+write_requires_unlock = false
+unlock_keys = [[2, 2], [2, 1]]
+
+[layout]
+rows = 10
+cols = 7
+map = """
+(0,5,L) (0,4,L) (0,3,L) (0,2,L) (0,1,L) (0,0,L) (0,6,L)
+(1,5,L) (1,4,L) (1,3,L) (1,2,L) (1,1,L) (1,0,L) (1,6,L)
+(2,5,L) (2,4,L) (2,3,L) (2,2,L) (2,1,L) (2,0,L) (2,6,L)
+(3,5,L) (3,4,L) (3,3,L) (3,2,L) (3,1,L) (3,0,L)
+        (4,3,*) (4,2,*) (4,1,*) (4,0,*)
+(5,0,R) (5,1,R) (5,2,R) (5,3,R) (5,4,R) (5,5,R) (5,6,R)
+(6,0,R) (6,1,R) (6,2,R) (6,3,R) (6,4,R) (6,5,R) (6,6,R)
+(7,0,R) (7,1,R) (7,2,R) (7,3,R) (7,4,R) (7,5,R) (7,6,R)
+(8,0,R) (8,1,R) (8,2,R) (8,3,R) (8,4,R) (8,5,R)
+(9,0,R) (9,1,R) (9,2,R) (9,3,R)
+"""
+
+[keymap]
+layers = 16
+no_action_layer_start = 5
+
+[[keymap.layer]]
+name = "Base"
+keys = """
+Grave Kc1 Kc2 Kc3 Kc4 Kc5 PrintScreen Escape Q W E R T CapsLock Tab A S D F G Delete LShift Z X C V B LAlt LCtrl Space MO(1) Kc6 Kc7 Kc8 Kc9 Kc0 Minus Equal Y U I O P LeftBracket RightBracket H J K L Semicolon Quote Backslash N M Comma Dot Slash RShift Backspace Enter LGui RAlt
+"""
+
+[[keymap.layer]]
+name = "NAV"
+keys = """
+F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+"""
+
+[[keymap.layer]]
+keys = """
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+"""
+
+[rmk]
+combo_max_num = 32
+fork_max_num = 32
+morse_max_num = 32
+macro_space_size = 4096
+rynk_buffer_size = 4128
+
+[storage]
+start_addr = 0x3E0000
+num_sectors = 32
+
+[event]
+action.channel_size = 16
+action.subs = 2
+keyboard.subs = 5
+keyboard.channel_size = 64
+layer_change.channel_size = 4
+layer_change.subs = 6
+modifier.channel_size = 8
+modifier.subs = 6
+
+[split]
+connection = "serial"
+
+[split.central]
+rows = 5
+cols = 7
+row_offset = 0
+col_offset = 0
+serial = [{ instance = "UART0", tx_pin = "PIN_0", rx_pin = "PIN_1" }]
+
+[split.central.matrix]
+matrix_type = "normal"
+row_pins = ["PIN_28", "PIN_19", "PIN_18", "PIN_17", "PIN_16"]
+col_pins = ["PIN_21", "PIN_22", "PIN_23", "PIN_24", "PIN_25", "PIN_26", "PIN_27"]
+bootmagic = [0, 0]
+
+[[split.peripheral]]
+rows = 5
+cols = 7
+row_offset = 5
+col_offset = 0
+serial = [{ instance = "UART0", tx_pin = "PIN_0", rx_pin = "PIN_1" }]
+
+[split.peripheral.matrix]
+matrix_type = "normal"
+row_pins = ["PIN_28", "PIN_19", "PIN_18", "PIN_17", "PIN_16"]
+col_pins = ["PIN_21", "PIN_22", "PIN_23", "PIN_24", "PIN_25", "PIN_26", "PIN_27"]
+bootmagic = [1, 0]
+
+[chip.rp2040]
+flash_size = 4194304

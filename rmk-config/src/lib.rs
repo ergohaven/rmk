@@ -830,6 +830,9 @@ pub struct ChipConfig {
     pub dcdc_reg1: Option<bool>,
     /// DCDC regulator 0 voltage (for nrf52840)
     pub dcdc_reg0_voltage: Option<DcdcReg0Voltage>,
+    /// Internal flash size in bytes (rp2040 only). Defaults to 2 MiB; a 4 MiB
+    /// QSPI part (Ergohaven Space Mission 62) sets `flash_size = 4194304`.
+    pub flash_size: Option<u32>,
 }
 
 /// Config for lights

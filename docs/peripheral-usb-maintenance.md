@@ -113,3 +113,7 @@ bootloaders, and requires USB hardware configuration.
 The updater also needs a revision 4 handshake and support for the firmware
 package it will install. In particular, updating a universal Phenom image
 requires using the same approved UF2 for each verified physical half.
+
+Hardware acceptance for the maintenance-only service still requires a
+fixed-role peripheral test covering normal USB discovery, physical unlock,
+software bootloader entry, UF2 transfer and split operation after reconnect.

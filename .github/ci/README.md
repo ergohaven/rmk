@@ -1,18 +1,13 @@
 # CI toolchain maintenance
 
-## Automatic checks and manual builds
+## Local checks and explicit crate qualification
 
-Ordinary pull requests and pushes to `main` run the Python CI selection and
-workflow-contract checks. The existing test and firmware planners opt into
-`--manual-builds`, so their heavy owners are skipped until a maintainer explicitly
-runs the corresponding workflow with `workflow_dispatch`. Dispatch selects the
-complete graph even for documentation-only changes. No evening build is scheduled
-automatically; start it only after the owner's command.
-
-A green automatic planning/completion run is not a firmware or native-test pass.
-Skipped coverage never produces a full-validation receipt. Keep the full owner
-matrices, strict completion checks and release/publish workflows intact; the
-unflagged selection/reuse API remains available to those other callers.
+Pushes (including tags) and pull requests do not start repository workflows.
+Use the [local firmware and validation instructions](../WORKFLOW_COVERAGE.md)
+for keyboard builds and review checks. Hosted qualification and the separate
+upstream crate publisher are disabled on `ergohaven/rmk`. The retained upstream
+publisher definition still requires both full qualification graphs before it can
+publish. Skipped coverage never produces a full-validation receipt.
 
 ## System dependencies
 

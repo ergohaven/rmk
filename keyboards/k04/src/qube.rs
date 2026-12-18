@@ -47,6 +47,6 @@ mod keyboard_central {
 
     #[register_processor]
     fn pointing_processor() -> ::rmk::input_device::pointing::QubePointingModeProcessor<'static> {
-        ::rmk::input_device::pointing::QubePointingModeProcessor::new(&keymap)
+        ::rmk::input_device::pointing::QubePointingModeProcessor::new(&keymap).with_synchronous_layer_handoff()
     }
 }

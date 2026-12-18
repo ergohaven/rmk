@@ -1,11 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: ["main"]
-    tags: ["v*"]
-  pull_request:
-    branches: ["main", "upstream-merge"]
   workflow_call:
     inputs:
       full-validation:
@@ -43,7 +38,7 @@ jobs:
       - id: policy
         name: Select full release validation only
         env:
-          FULL_VALIDATION: ${{ inputs.full-validation == true || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+          FULL_VALIDATION: ${{ inputs.full-validation == true }}
         run: printf 'run=%s\n' "$FULL_VALIDATION" >> "$GITHUB_OUTPUT"
 
   format:

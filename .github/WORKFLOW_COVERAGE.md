@@ -1,58 +1,75 @@
-# RMK test builds and release qualification
+# RMK firmware releases and validation
 
-## Ordinary test firmware
+Firmware builds and checks run locally. Pushes, including `v*` firmware tags,
+and pull requests do not start repository workflows. Review PRs locally and run
+the checks relevant to the change. Hosted build and validation workflows are
+disabled; the release notification does not build anything.
 
-Run **Build Ergohaven RMK Firmware** (`build.yml`) manually on the intended
-branch. Only the existing standalone and Qube matrices run: compile the
-matching physical halves (and Qube dongle), convert to UF2, upload the
-per-profile artifacts. The production inventory is seven standalone and
-seven Qube profiles, all RMK/Rynk. No host/native tests, migration executables,
-storage-reset utilities, simulator, example matrix or policy API lookup runs
-in an ordinary manual firmware build.
+## Build and package official firmware locally
 
-Phenom, Phenom Mini and Phenom Micro temporarily ship QMK/Vial instead. Their
-RMK rows are excluded from both ordinary and release firmware builds. Sources,
-manual build configurations and descriptor/feature coverage are retained.
+Use a clean checkout of the exact source commit you intend to release. Prepare
+firmware version metadata in the source first; an archive name cannot change the
+version reported by its firmware. Use the public `MAJOR.MINOR` name unless a
+patch version is explicitly intended. `0.4` below is the version in the source
+when this command was introduced; replace it with the version in your checkout.
 
-The manual matrices do not depend on the contract-test planner. A failed
-lightweight configuration check therefore cannot silently turn an explicit
-artifact request into a complete qualification campaign. Compilation failures
-still fail the affected matrix job; fail-fast remains disabled.
-
-## Automatic changes and releases
-
-Main pushes and PRs execute the lightweight workflow/policy contracts and
-completion gates only. `ci.yml` no longer has a manual full-test dispatch.
-Full test and firmware qualification runs on `v*` tags, or when the existing
-Publish gate calls both workflows with `full-validation: true`. Reusable calls
-inherit their caller's event: this explicit boolean, not an assumed
-`workflow_call` event name, selects the full graph.
-
-Release qualification retains all native/feature/macro tests, format and
-lockfile checks, host/Wasm, QEMU, discovered stable/ESP examples, firmware
-profiles, migration preflight and storage utilities. Existing owner payload
-preservation digests remain unchanged. The Publish job waits for both full
-profiles before the existing approval/OIDC/secret-protected publishing steps.
-No signing, identity, approval or secret boundary is relaxed. The separate
-user-config build and upstream release-PR automation are unchanged.
-
-The two reusable owners have distinct concurrency prefixes, so calls from one
-Publish workflow cannot cancel one another. Completion/proof jobs remain
-fail-closed; an ordinary artifact-only dispatch skips the full firmware proof
-rather than advertising partial coverage as release qualification.
-
-## Lightweight verification
-
-With `PyYAML==6.0.3` installed:
+On Linux, install Python 3.11+ with `PyYAML==6.0.3`, the checkout's Rust toolchains
+with `thumbv7em-none-eabihf`, `flip-link`, ARM GNU GCC/binutils and newlib, and
+Clang/libclang. With non-system ARM toolchains, make the tools available on
+`PATH` and set `BINDGEN_EXTRA_CLANG_ARGS` to the matching ARM newlib/GCC include
+paths. Supply a trusted local copy of Microsoft's `uf2conv.py` and its sibling
+`uf2families.json` from the same revision. The script records both SHA-256s;
+it does not download tools or look for a connected keyboard.
 
 ```sh
-python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+python3 scripts/release_firmware.py --version 0.4 --plan
+python3 scripts/release_firmware.py --version 0.4 \
+  --uf2conv /path/to/uf2/uf2conv.py \
+  --target-dir /path/to/cargo-cache \
+  --output /path/to/new/rmk-v0.4
+(cd /path/to/new/rmk-v0.4 && sha256sum --check SHA256SUMS.txt)
+```
+
+The plan is read-only. Add `--profile NAME` (for example `k03` or `k04_qube_mini`)
+for a local test build of one complete pair or triple; its manifest is marked
+incomplete. Use `--offline` when the locked Cargo dependencies are cached. Build
+cache and output directories must be outside the checkout. The output parent
+must exist, and the script will not replace an existing release directory.
+
+The local builder reads the same matrix as the reusable firmware qualification
+workflow: seven standalone pairs and seven Qube triples, all RMK/Rynk. It checks
+the build version, flash origin and storage bounds and compares every UF2 with
+its linked binary before writing 14 profile ZIPs (35 UF2 files), a manifest,
+checksums and a README. ZIPs retain existing public names, original UF2 names,
+`BUILD_COMMIT.txt` and per-UF2 checksums. Velvet standalone uses the right half
+as main. No reset or migration utility is included. Phenom's distribution remains
+QMK/Vial; manual RMK profiles, including Phenom and RMK/Vial, are not removed.
+SM62 is not in this official matrix.
+
+After verifying the files and hardware as appropriate, a maintainer can upload
+the completed directory's assets to a GitHub Release manually. Check that the
+intended tag points to `source_sha` in `manifest.json` before uploading. The
+script does not create tags or releases, upload assets, or invoke Actions. A
+published release still invokes the existing Discord notification.
+
+## Separate Rust crate publication
+
+The upstream `Publish`, Release PR, and user-config build workflows are disabled
+on `ergohaven/rmk`. The crate publisher's definition remains guarded by both
+reusable qualification graphs and the `crates-io` environment approval. Those
+checks, OIDC, and release-app credentials have not been weakened. Publishing
+crates is separate from preparing and uploading Ergohaven keyboard ZIPs.
+
+## Local checks
+
+```sh
+python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+./scripts/check_ergohaven_profile.sh
+python3 scripts/test_ergohaven_unlock_keys.py
 git diff --check
 ```
 
-These checks validate workflow routing, preserved payloads, actual shell
-selection/completion boundaries and production descriptor contracts without
-compiling firmware. They do not establish hosted build success or hardware
-acceptance. The immutable historical geometry/profile fixtures are retained;
-a separate source-pinned successor covers the already accepted Phenom module
-editor bounds and thumb geometry.
+See the [repository guidelines](../AGENTS.md) for focused Rust checks. The local
+contract suite does not establish hosted compilation or hardware acceptance.
+If repository rules require formerly automatic check contexts, those rules must
+be reconciled separately before relying on this setup for merges.
