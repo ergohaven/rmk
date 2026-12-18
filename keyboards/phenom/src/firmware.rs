@@ -90,7 +90,7 @@ macro_rules! phenom {
                 let offset = if is_right { (ROW / 2) as u8 } else { 0 };
                 let mut encoder = encoder_0;
                 use ::rmk::types::protocol::rynk::ergohaven::FirmwareTarget;
-                let host_service = host_service.with_firmware_target(if crate::IS_RIGHT {
+                let host_service = host_service.with_firmware_target(if is_right {
                     FirmwareTarget::Peripheral(0)
                 } else {
                     FirmwareTarget::Central

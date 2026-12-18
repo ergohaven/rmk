@@ -23,12 +23,12 @@ use crate::action::{EncoderAction, KeyAction};
 
 /// The Rynk wire this build speaks, upstream and Ergohaven commands together.
 /// Bump it whenever [`ERGOHAVEN_RYNK_WIRE_HASH`] changes.
-pub const ERGOHAVEN_RYNK_REVISION: u16 = 3;
+pub const ERGOHAVEN_RYNK_REVISION: u16 = 4;
 
 /// FNV-1a over the wire snapshots (`snapshots/wire_values.snap`,
 /// `snapshots/wire_frames.snap`, `snapshots/ergohaven.snap`) at
 /// [`ERGOHAVEN_RYNK_REVISION`].
-pub const ERGOHAVEN_RYNK_WIRE_HASH: u32 = 0x90460f4e;
+pub const ERGOHAVEN_RYNK_WIRE_HASH: u32 = 0x66c4aecb;
 
 /// [`ErgohavenInfo::caps`] bits: what the firmware can do. Whether a board has
 /// something to do it with (a screen, layout options) is in its definition.
@@ -63,6 +63,20 @@ pub mod caps {
     pub const MAGIC_HANDS: u32 = 1 << 12;
     /// Atomic native RAM application profiles with a host keepalive lease.
     pub const APPLICATION_LAYOUTS: u32 = 1 << 13;
+    /// A USB maintenance service, without keymap/settings editing or topics.
+    pub const USB_MAINTENANCE: u32 = 1 << 14;
+    /// `GetFirmwareTarget` identifies the directly addressed firmware component.
+    pub const FIRMWARE_TARGET: u32 = 1 << 15;
+}
+
+/// Firmware image target of the component answering over Rynk.
+/// A peripheral index is its zero-based `split.peripheral` entry. On boards
+/// with USB role election, a peripheral image may serve as the primary keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+pub enum FirmwareTarget {
+    Standalone,
+    Central,
+    Peripheral(u8),
 }
 
 /// What `GetErgohavenInfo` reports.
@@ -240,6 +254,9 @@ endpoints! {
     CommitApplicationLayout = 0x7E65: ApplicationLayoutRevision => ();
     KeepaliveApplicationLayout = 0x7E66: ApplicationLayoutRevision => ();
     DeactivateApplicationLayout = 0x7E67: () => ();
+    /// Query the directly connected component, including on a peripheral's
+    /// maintenance interface. Its lock challenge uses local matrix positions.
+    GetFirmwareTarget = 0x7E68: () => FirmwareTarget;
 }
 
 #[cfg(not(feature = "host"))]
@@ -280,6 +297,13 @@ mod tests {
     #[test]
     fn every_payload_round_trips_within_its_max_size() {
         assert_max_size_bound(&round_trip(&info()));
+        for target in [
+            FirmwareTarget::Standalone,
+            FirmwareTarget::Central,
+            FirmwareTarget::Peripheral(u8::MAX),
+        ] {
+            assert_max_size_bound(&round_trip(&target));
+        }
         let value = SettingValue(heapless::Vec::from_slice(&[0xAB; SETTING_VALUE_MAX_LEN]).unwrap());
         assert_max_size_bound(&round_trip(&value));
         assert_max_size_bound(&round_trip(&SetSettingRequest { id: u16::MAX, value }));
@@ -470,6 +494,14 @@ mod tests {
                 frame(Cmd::DeactivateApplicationLayout, &ok(()))
             ),
             ("ErgohavenInfo", encode(&info())),
+            ("FirmwareTarget::Standalone", encode(&FirmwareTarget::Standalone)),
+            ("FirmwareTarget::Central", encode(&FirmwareTarget::Central)),
+            ("FirmwareTarget::Peripheral", encode(&FirmwareTarget::Peripheral(1))),
+            ("GetFirmwareTarget request", frame(Cmd::GetFirmwareTarget, &())),
+            (
+                "GetFirmwareTarget reply",
+                frame(Cmd::GetFirmwareTarget, &ok(FirmwareTarget::Peripheral(1)))
+            ),
             ("SettingValue", encode(&value)),
             ("SetSettingRequest", encode(&set)),
             ("SettingKeysPage", encode(&keys)),
