@@ -26,6 +26,7 @@ python3 scripts/release_firmware.py --version 0.5 --plan
 python3 scripts/release_firmware.py --version 0.5 \
   --uf2conv /path/to/uf2/uf2conv.py \
   --target-dir /path/to/cargo-cache \
+  --checkpoint-dir /path/to/rmk-checkpoints \
   --output /path/to/new/rmk-v0.5
 (cd /path/to/new/rmk-v0.5 && sha256sum --check SHA256SUMS.txt)
 ```
@@ -35,6 +36,19 @@ for a local test build of one complete pair or triple; its manifest is marked
 incomplete. Use `--offline` when the locked Cargo dependencies are cached. Build
 cache and output directories must be outside the checkout. The output parent
 must exist, and the script will not replace an existing release directory.
+Cargo objects for each profile live in a temporary directory under `--target-dir`;
+the next profile starts only after it has been removed. The two halves share
+objects within their profile; the Qube dongle stays separate. This does not
+remove any old cache directories, and a forced kill can leave the active temporary
+profile for manual review.
+
+Add `--checkpoint-dir /absolute/path/to/rmk-checkpoints` to keep verified UF2s
+per firmware role. After an interrupted compile or packaging failure, rerun with
+the same arguments. A single-profile build and a full build can reuse the same
+roles when the source, profile, toolchain and UF2 converter match. For another
+package choose a new `--output`; the original release is never overwritten.
+UF2 and ZIP checks still run. Use a fresh checkpoint directory after in-place
+changes to external build inputs such as SDK headers or libraries.
 
 The local builder reads the same matrix as the reusable firmware qualification
 workflow: seven standalone pairs and seven Qube triples, all RMK/Rynk. It checks

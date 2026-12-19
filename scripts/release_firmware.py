@@ -17,6 +17,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import yaml
 
+# Do not dirty the checkout before the release source guard runs.
+sys.dont_write_bytecode = True
+from firmware_checkpoints import Checkpoints, checkpoint_root, fingerprint, tools_identity
+
 ROOT = Path(__file__).resolve().parents[1]
 MATRIX = '.github/workflows/build.yml'
 TARGET = 'thumbv7em-none-eabihf'
@@ -157,35 +161,77 @@ def verify_uf2(image, raw, role):
                 f"{role['file']}: invalid UF2 header, address or payload at block {i}")
 
 
-def build_profile(profile, converter, targets, staging, offline):
+def checkpoint_inputs(profile):
+    board = ROOT / profile['board']
+    # Rustup picks the effective toolchain relative to the board, not the repo root.
+    def report(*command):
+        return subprocess.check_output(command, cwd=board, text=True).strip()
+
+    sysroot = Path(report('rustc', '--print', 'sysroot'))
+    tools = ('cargo', 'rustc', str(sysroot / 'bin/rustc'), str(sysroot / 'bin/cargo'),
+             'flip-link', 'arm-none-eabi-gcc', 'arm-none-eabi-objdump', 'arm-none-eabi-objcopy',
+             'clang', 'cc', 'ld', 'ar', 'pkg-config', sys.executable)
+    config_dirs = {path / '.cargo' for path in (board, *board.parents)}
+    config_dirs.add(Path(os.environ.get('CARGO_HOME', Path.home() / '.cargo')).expanduser())
+    config = {str(path): sha(path.read_bytes()) for directory in config_dirs
+              for name in ('config', 'config.toml') if (path := directory / name).is_file()}
+    prefixes = ('CARGO_', 'RUST', 'CC_', 'CXX_', 'AR_', 'CFLAGS_', 'CXXFLAGS_', 'CPATH',
+                'LIBCLANG_', 'CLANG_', 'BINDGEN_', 'PKG_CONFIG', 'ARM_', 'CROSS_', 'DEFMT_', 'LD_')
+    exact = {'HOME', 'PATH', 'CC', 'CXX', 'AR', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS',
+             'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'SOURCE_DATE_EPOCH'}
+    config_env = {key: value for key, value in os.environ.items()
+                  if (key in exact or key.startswith(prefixes)) and key != 'CARGO_TARGET_DIR'}
+    wrappers = [config_env[key] for key in ('RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER')
+                if config_env.get(key)]
+    return {'tools': tools_identity((*tools, *wrappers), board), 'rust': report('rustc', '-vV'),
+            'cargo': report('cargo', '-V'), 'configs': config, 'environment': fingerprint(config_env)}
+
+
+def build_role(profile, role, converter, targets, staging, offline):
     board = ROOT / profile['board']
     env = {**os.environ, 'KEYBOARD_TOML_PATH': str(board / profile['toml']),
            'VIAL_JSON_PATH': str(board / profile['descriptor']), 'RUST_MIN_STACK': '33554432'}
+    binary = role['bin']
+    # Match the hosted separation between the Qube dongle and its halves.
+    cache = targets / ('qube' if binary == 'qube' else 'halves')
+    command = ['cargo', 'build', '--locked', '--release', '--target', profile['target'], '--bin', binary]
+    if offline:
+        command.append('--offline')
+    subprocess.run(command + role['flags'], cwd=board, env={**env, 'CARGO_TARGET_DIR': str(cache)}, check=True)
+    elf = cache / profile['target'] / 'release' / binary
+    headers = subprocess.check_output(['arm-none-eabi-objdump', '-h', elf], text=True)
+    vectors = re.search(r'^\s*\d+\s+\.vector_table\s+[\da-fA-F]+\s+([\da-fA-F]+)\s+([\da-fA-F]+)',
+                        headers, re.MULTILINE)
+    require(vectors and all(int(address, 16) == role['base'] for address in vectors.groups()),
+            f'{elf}: .vector_table is not linked at the expected UF2 address')
+    raw_file = staging / f'{binary}.bin'
+    raw_file.unlink(missing_ok=True)
+    subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, raw_file], check=True)
+    image_file = staging / role['file']
+    # --convert is essential: the upstream tool otherwise looks for a mounted bootloader.
+    subprocess.run([sys.executable, converter, '--convert', '--base', hex(role['base']),
+                    '--family', hex(role['family']), '--output', image_file, raw_file], check=True)
+    return image_file.read_bytes(), raw_file.read_bytes()
+
+
+def build_profile(profile, converter, targets, staging, offline, *, checkpoints=None, check_inputs=None):
     files = {}
     for role in profile['roles']:
-        binary = role['bin']
-        # Match the hosted separation between the Qube dongle and its halves.
-        cache = targets / profile['name'] / ('qube' if binary == 'qube' else 'halves')
-        command = ['cargo', 'build', '--locked', '--release', '--target', profile['target'], '--bin', binary]
-        if offline:
-            command.append('--offline')
-        subprocess.run(command + role['flags'], cwd=board, env={**env, 'CARGO_TARGET_DIR': str(cache)}, check=True)
-        elf = cache / profile['target'] / 'release' / binary
-        headers = subprocess.check_output(['arm-none-eabi-objdump', '-h', elf], text=True)
-        vectors = re.search(r'^\s*\d+\s+\.vector_table\s+[\da-fA-F]+\s+([\da-fA-F]+)\s+([\da-fA-F]+)',
-                            headers, re.MULTILINE)
-        require(vectors and all(int(address, 16) == role['base'] for address in vectors.groups()),
-                f'{elf}: .vector_table is not linked at the expected UF2 address')
-        raw_file = staging / f'{binary}.bin'
-        raw_file.unlink(missing_ok=True)
-        subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, raw_file], check=True)
-        image_file = staging / role['file']
-        # --convert is essential: the upstream tool otherwise looks for a mounted bootloader.
-        subprocess.run([sys.executable, converter, '--convert', '--base', hex(role['base']),
-                        '--family', hex(role['family']), '--output', image_file, raw_file], check=True)
-        image = image_file.read_bytes()
-        verify_uf2(image, raw_file.read_bytes(), role)
-        files[role['file']] = image
+        name = role['file']
+        resumed = checkpoints.load(name) if checkpoints else None
+        if resumed is not None:
+            image, raw = resumed
+            verify_uf2(image, raw, role)
+            print(f'Reusing {name}', flush=True)
+        else:
+            image, raw = build_role(profile, role, converter, targets, staging, offline)
+            verify_uf2(image, raw, role)
+            if checkpoints:
+                if check_inputs is None:
+                    raise ValueError('Checkpointing requires a source and converter check')
+                check_inputs()
+                checkpoints.save(name, image, raw)
+        files[name] = image
     return files
 
 
@@ -218,6 +264,7 @@ def main():
     parser.add_argument('--output', type=Path, help='new output directory outside the source checkout')
     parser.add_argument('--target-dir', type=Path, default=os.getenv('CARGO_TARGET_DIR'),
                         help='Cargo cache outside the source checkout (default: CARGO_TARGET_DIR)')
+    parser.add_argument('--checkpoint-dir', type=Path, help='reuse verified firmware roles in this separate directory')
     args = parser.parse_args()
     try:
         commit = None if args.plan else clean_source()
@@ -239,17 +286,34 @@ def main():
         converter = args.uf2conv.resolve(strict=True)
         converter_hashes = {path.name: sha(path.read_bytes())
                             for path in (converter, converter.with_name('uf2families.json'))}
+        checkpoint_base = (checkpoint_root(args.checkpoint_dir, ROOT, output)
+                           if args.checkpoint_dir is not None else None)
+
+        def verify_inputs_unchanged():
+            require(clean_source() == commit, 'source revision changed while building')
+            require(all(sha(converter.with_name(name).read_bytes()) == digest
+                        for name, digest in converter_hashes.items()), 'UF2 converter changed while building')
+
         with tempfile.TemporaryDirectory(prefix='.firmware-', dir=output.parent) as temp:
             work = Path(temp)
             assets = work / 'assets'
             assets.mkdir()
             packages = []
             for profile in profiles:
-                files = build_profile(profile, converter, targets, work, args.offline)
+                options = {}
+                if checkpoint_base is not None:
+                    checkpoints = Checkpoints(checkpoint_base, {
+                        'kind': 'rmk', 'commit': commit, 'source_root': str(ROOT), 'profile': profile,
+                        'tools': checkpoint_inputs(profile), 'converter': converter_hashes,
+                    })
+                    options = {'checkpoints': checkpoints, 'check_inputs': verify_inputs_unchanged}
+                # Reuse objects between roles of this profile, not between different board inputs.
+                # Verified checkpoints outlive this temporary Cargo tree, including on failure.
+                targets.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix=f"{profile['name']}-", dir=targets) as cache:
+                    files = build_profile(profile, converter, Path(cache), work, args.offline, **options)
                 packages.append(package_profile(assets / profile['archive'], profile, files, commit))
-            require(clean_source() == commit, 'source revision changed while building')
-            require(all(sha(converter.with_name(name).read_bytes()) == digest
-                        for name, digest in converter_hashes.items()), 'UF2 converter changed while building')
+            verify_inputs_unchanged()
             (assets / 'manifest.json').write_text(json.dumps({
                 'schema': 1, 'source_sha': commit, 'tag': f'v{args.version}',
                 'complete': args.profile is None, 'uf2_converter_sha256': converter_hashes,

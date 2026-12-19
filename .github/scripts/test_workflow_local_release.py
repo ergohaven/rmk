@@ -103,7 +103,14 @@ class LocalReleaseTests(unittest.TestCase):
     def test_local_release_packages_exact_members_and_checksums(self):
         commit = 'a' * 40
 
-        def fake_build(profile, *_args):
+        target_dirs = []
+
+        def fake_build(profile, _converter, targets, *_args):
+            self.assertTrue(targets.is_dir())
+            self.assertTrue(all(not path.exists() for path in target_dirs),
+                            'completed profiles must not occupy build cache')
+            target_dirs.append(targets)
+            (targets / 'intermediate.o').touch()
             files = {}
             for role in profile['roles']:
                 image, raw = images(role)
@@ -117,6 +124,9 @@ class LocalReleaseTests(unittest.TestCase):
             converter.touch()
             (temp / 'uf2families.json').touch()
             output = temp / 'release'
+            old = temp / 'cache/ergohaven-firmware-release/old-profile/old.o'
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b'old cache is outside this run')
             argv = [str(RELEASE), '--version', '0.5', '--uf2conv', str(converter),
                     '--target-dir', str(temp / 'cache'), '--output', str(output)]
             with patch.object(sys, 'argv', argv), patch.object(release, 'clean_source', return_value=commit), \
@@ -127,6 +137,8 @@ class LocalReleaseTests(unittest.TestCase):
                     release.main()
                 self.assertEqual(exc.exception.code, 1)
                 self.assertEqual(builder.call_count, 14, 'existing output must be refused before building')
+            self.assertTrue(all(not path.exists() for path in target_dirs))
+            self.assertEqual(old.read_bytes(), b'old cache is outside this run')
             manifest = json.loads((output / 'manifest.json').read_text())
             self.assertTrue(manifest['complete'])
             self.assertEqual(manifest['source_sha'], commit)
@@ -146,6 +158,72 @@ class LocalReleaseTests(unittest.TestCase):
             expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                         for p in output.iterdir() if p.name != 'SHA256SUMS.txt'}
             self.assertEqual((output / 'SHA256SUMS.txt').read_text(), release.checksum_file(expected))
+
+    def test_checkpoint_resumes_interrupted_qube_and_reuses_all_roles(self):
+        commit = ['a' * 40]
+        attempts = []
+        profile = next(p for p in release.release_plan('0.5') if p['name'] == 'k04_qube_mini')
+
+        def fake_build_role(profile, role, converter, targets, *_args):
+            attempts.append(role['bin'])
+            (targets / 'intermediate.o').touch()
+            if len(attempts) == 2:
+                raise subprocess.CalledProcessError(2, ['cargo'])
+            return images(role)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            converter = temp / 'uf2conv.py'
+            converter.touch()
+            (temp / 'uf2families.json').touch()
+            output, checkpoints = temp / 'release', temp / 'checkpoints'
+            argv = [str(RELEASE), '--version', '0.5', '--profile', profile['name'],
+                    '--uf2conv', str(converter), '--target-dir', str(temp / 'cache'),
+                    '--checkpoint-dir', str(checkpoints), '--output', str(output)]
+            with patch.object(sys, 'argv', argv), \
+                    patch.object(release, 'clean_source', side_effect=lambda: commit[0]), \
+                    patch.object(release, 'checkpoint_inputs', return_value={'tool': 'A'}, create=True), \
+                    patch.object(release, 'build_role', side_effect=fake_build_role, create=True):
+                with self.assertRaises(SystemExit) as exc:
+                    release.main()
+                self.assertEqual(exc.exception.code, 1)
+                self.assertEqual(attempts, ['qube', 'left'])
+                self.assertFalse(output.exists())
+                self.assertEqual(list((temp / 'cache/ergohaven-firmware-release').iterdir()), [])
+                release.main()
+                self.assertEqual(attempts, ['qube', 'left', 'left', 'right'])
+                argv[-1] = str(temp / 'copy')
+                release.main()
+                self.assertEqual(len(attempts), 4)
+                self.assertEqual((output / profile['archive']).read_bytes(),
+                                 (temp / 'copy' / profile['archive']).read_bytes())
+
+                right = profile['roles'][2]['file']
+                entry, = checkpoints.rglob(right + '.checkpoint')
+                payload = entry.read_bytes()
+                entry.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+                argv[-1] = str(temp / 'repair')
+                release.main()
+                self.assertEqual(attempts[4:], ['right'])
+
+                argv[-1] = str(temp / 'retry-package')
+                with patch.object(release, 'package_profile', side_effect=OSError('packaging failed')):
+                    with self.assertRaises(SystemExit) as exc:
+                        release.main()
+                    self.assertEqual(exc.exception.code, 1)
+                self.assertFalse(Path(argv[-1]).exists())
+                release.main()
+                self.assertEqual(len(attempts), 5)
+
+                converter.write_text('# changed converter\n')
+                argv[-1] = str(temp / 'changed')
+                release.main()
+                self.assertEqual(attempts[5:], ['qube', 'left', 'right'])
+
+                commit[0] = 'b' * 40
+                argv[-1] = str(temp / 'new-source')
+                release.main()
+                self.assertEqual(attempts[8:], ['qube', 'left', 'right'])
 
     def test_clean_source_rejects_real_dirty_git_checkout_before_build(self):
         # A standalone repository with an untracked input is dirty even before its first commit.
