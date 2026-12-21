@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 use xz2::read::XzEncoder;
 
+#[path = "../common/velvet_auto_layer_descriptor.rs"]
+mod velvet_auto_layer_descriptor;
+
 fn main() {
     let active = std::env::vars()
         .filter_map(|(name, _)| {
@@ -67,7 +70,10 @@ fn generate_vial_config() {
         Err(e) => println!("Cannot find vial.json {:?}: {}", p, e),
     };
 
-    let parsed = json::parse(&content).unwrap();
+    let mut parsed = json::parse(&content).unwrap();
+    println!("cargo:rerun-if-changed=../common/velvet_auto_layer_descriptor.rs");
+    println!("cargo:rerun-if-changed=../common/velvet_auto_layer_timeouts.in");
+    velvet_auto_layer_descriptor::apply(&mut parsed);
     if env::var_os("CARGO_FEATURE_UNIVERSAL_MAC_ISO").is_some() {
         assert_eq!(
             parsed["layouts"]["labels"][0][0].as_str(),

@@ -13,7 +13,9 @@ use rmk::types::keycode::HidKeyCode;
 
 pub(crate) const SETTINGS_VERSION: u8 = 0x56;
 pub(crate) const LEGACY_SETTINGS_STORAGE_LEN: usize = 10;
-pub(crate) const SETTINGS_STORAGE_LEN: usize = 11;
+// Preserve the Qube display trailer; standalone appends a marked extension.
+pub(crate) const SETTINGS_STORAGE_LEN: usize = if cfg!(feature = "qube") { 11 } else { 14 };
+const AUTO_LAYER_EXTENSION_MARKER: u8 = 0xa1;
 
 pub(crate) const IDX_VERSION: usize = 0;
 pub(crate) const IDX_MODE: usize = 1;
@@ -48,16 +50,10 @@ const LAYER_SNIPER: u8 = 6;
 const USER_SNIPER: u8 = 10;
 const USER_SCROLL: u8 = 11;
 const USER_TEXT: u8 = 12;
-// Append-only stored/wire IDs; the client sorts positions without renumbering IDs.
-const AUTO_LAYER_TIMEOUT_MS_TABLE: [u32; 20] = [
-    250, 500, 750, 1000, 1250, 1500, 50, 100, 150, 200, 300, 350, 400, 450, 1750, 2000, 2250, 2500, 2750, 3000,
-];
+const AUTO_LAYER_TIMEOUT_MS_TABLE: [u32; 20] = include!("velvet_auto_layer_timeouts.in");
 pub(crate) const fn timeout_max() -> u8 {
-    if cfg!(feature = "qube") { 19 } else { 5 }
+    (AUTO_LAYER_TIMEOUT_MS_TABLE.len() - 1) as u8
 }
-// Ignore isolated one-count PMW3610 idle jitter. Unlike the old coherent
-// accumulator, this threshold never turns repeated +/-1 noise into activity.
-const AUTO_LAYER_MOTION_THRESHOLD: u16 = 2;
 
 const DPI_TABLE: [u16; 16] = [
     200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000, 3200,
@@ -79,18 +75,31 @@ pub(crate) const fn default_settings_packet() -> [u8; 27] {
     data
 }
 
-// Extension tag 10 in timeout bits 7..6 distinguishes saved zero from legacy.
+// On Qube, extension tag 10 in timeout bits 7..6 distinguishes saved zero from legacy.
 // Threshold bits 0..3: layer bits 4..7; bits 4..6: auto flags bits 4..6.
 // Deactivate: auto flags bit 7. All existing low bits retain their meanings.
 pub(crate) fn encode_auto_layer(data: &mut [u8; 27], threshold: u8, deactivate: bool) {
     let threshold = threshold.min(100);
+    if !cfg!(feature = "qube") {
+        data[11] = AUTO_LAYER_EXTENSION_MARKER;
+        data[12] = threshold;
+        data[13] = u8::from(deactivate);
+        return;
+    }
     data[IDX_AUTO_LAYER] = (data[IDX_AUTO_LAYER] & 15) | ((threshold & 15) << 4);
     data[IDX_AUTO_FLAGS] = (data[IDX_AUTO_FLAGS] & 15) | (threshold & 0x70) | (u8::from(deactivate) << 7);
     data[IDX_AUTO_LAYER_TIMEOUT] = (data[IDX_AUTO_LAYER_TIMEOUT] & 31) | 0x80;
 }
 
 pub(crate) fn auto_layer_controls(data: &[u8]) -> (u8, bool) {
-    if data.len() >= SETTINGS_STORAGE_LEN && data[IDX_AUTO_LAYER_TIMEOUT] & 0xc0 == 0x80 {
+    if !cfg!(feature = "qube") {
+        return if data.len() >= SETTINGS_STORAGE_LEN && data[11] == AUTO_LAYER_EXTENSION_MARKER {
+            (data[12].min(100), data[13] & 1 != 0)
+        } else {
+            (2, false)
+        };
+    }
+    if data.len() >= 11 && data[IDX_AUTO_LAYER_TIMEOUT] & 0xc0 == 0x80 {
         (
             ((data[IDX_AUTO_LAYER] >> 4) | (data[IDX_AUTO_FLAGS] & 0x70)).min(100),
             data[IDX_AUTO_FLAGS] & 0x80 != 0,
@@ -112,12 +121,7 @@ pub(crate) fn sanitize_settings_packet(data: &[u8]) -> [u8; 27] {
     // prefix, display trailer and 27-byte split snapshot never grow.
     let extension =
         cfg!(feature = "qube") && data.len() >= SETTINGS_STORAGE_LEN && data[IDX_AUTO_LAYER_TIMEOUT] & 0xc0 == 0x80;
-    let threshold = if extension {
-        ((data[IDX_AUTO_LAYER] >> 4) | (data[IDX_AUTO_FLAGS] & 0x70)).min(100)
-    } else {
-        2
-    };
-    let deactivate = extension && data[IDX_AUTO_FLAGS] & 0x80 != 0;
+    let (threshold, deactivate) = auto_layer_controls(data);
     if cfg!(feature = "qube") {
         sanitized[IDX_AUTO_LAYER] &= 0x0f;
         sanitized[IDX_AUTO_LAYER_TIMEOUT] = if extension {
@@ -136,9 +140,7 @@ pub(crate) fn sanitize_settings_packet(data: &[u8]) -> [u8; 27] {
     sanitized[IDX_AUTO_LAYER] = sanitized[IDX_AUTO_LAYER].min(15);
     sanitized[IDX_AUTO_FLAGS] &= 0x0f;
     sanitized[IDX_AUTO_LAYER_TIMEOUT] = sanitized[IDX_AUTO_LAYER_TIMEOUT].min(timeout_max());
-    if cfg!(feature = "qube") {
-        encode_auto_layer(&mut sanitized, threshold, deactivate);
-    }
+    encode_auto_layer(&mut sanitized, threshold, deactivate);
     sanitized
 }
 
@@ -211,7 +213,10 @@ impl Settings {
             {
                 (data[IDX_AUTO_LAYER_TIMEOUT] & 31).min(timeout_max())
             } else {
-                data.get(IDX_AUTO_LAYER_TIMEOUT).copied().unwrap_or(1).min(5)
+                data.get(IDX_AUTO_LAYER_TIMEOUT)
+                    .copied()
+                    .unwrap_or(1)
+                    .min(if cfg!(feature = "qube") { 5 } else { timeout_max() })
             },
             auto_layer_threshold: auto_layer_controls(data).0,
             deactivate_on_key: auto_layer_controls(data).1,
@@ -316,9 +321,9 @@ impl VelvetPointingMode {
 
     async fn on_layer_change_event(&mut self, LayerChangeEvent(layer): LayerChangeEvent) {
         self.layer_mode = match layer {
-            // A configurable Qube mouse layer must not select a legacy mode
+            // A configurable automatic mouse layer must not select a legacy mode
             // that can disable the very auto layer which activated it.
-            _ if cfg!(feature = "qube") && layer == self.settings.auto_layer => None,
+            _ if layer == self.settings.auto_layer => None,
             LAYER_SCROLL => Some(Mode::Scroll),
             LAYER_SNIPER => Some(Mode::Sniper),
             _ => None,
@@ -414,8 +419,7 @@ impl VelvetPointingMode {
                 // independent; no flags means no automatic layer at all.
                 // The generic runner alone owns layer activation and timeout.
                 && (self.settings.auto_layer_enabled(mode)
-                    || (cfg!(feature = "qube")
-                        && self.settings.flag(FLAG_STICKY)
+                    || (self.settings.flag(FLAG_STICKY)
                         && self.mode_key.mode_override().is_some()
                         && self.settings.auto_flags != 0))
                 && self.settings.auto_layer != 0,
@@ -423,16 +427,8 @@ impl VelvetPointingMode {
             timeout_ms: self.settings.auto_layer_timeout_ms(),
             // Same round-to-nearest 0..100 -> 0..255 count policy as K04.
             // Stored settings, QSID339 and the split snapshot remain 0..100.
-            threshold: if cfg!(feature = "qube") {
-                (u16::from(self.settings.auto_layer_threshold) * 255 + 50) / 100
-            } else {
-                AUTO_LAYER_MOTION_THRESHOLD
-            },
-            qube_deactivate_on_key: if cfg!(feature = "qube") {
-                Some(self.settings.deactivate_on_key)
-            } else {
-                None
-            },
+            threshold: (u16::from(self.settings.auto_layer_threshold) * 255 + 50) / 100,
+            qube_deactivate_on_key: Some(self.settings.deactivate_on_key),
         })
         .await;
     }
