@@ -17,12 +17,7 @@ use crate::velvet_pointing::{
     SETTINGS_STORAGE_LEN, SETTINGS_VERSION, default_settings_packet, sanitize_settings_packet,
 };
 
-const SETTING_KEYS: [u16; 35] = [
-    121, 127, 128, 129, 131, 135, 138, 139, 141, 142, 143, 144, 145, 146, 148, 200, 201, 202, 203, 204, 205, 206, 207,
-    208, 209, 210, 211, 212, 213, 214, 215, 324, 328, 330, 334,
-];
-#[cfg(feature = "qube")]
-const QUBE_SETTING_KEYS: [u16; 37] = [
+const SETTING_KEYS: [u16; 37] = [
     121, 127, 128, 129, 131, 135, 138, 139, 141, 142, 143, 144, 145, 146, 148, 200, 201, 202, 203, 204, 205, 206, 207,
     208, 209, 210, 211, 212, 213, 214, 215, 324, 328, 330, 334, 335, 339,
 ];
@@ -35,16 +30,7 @@ static SETTINGS: [AtomicU8; SETTINGS_STORAGE_LEN] = [const { AtomicU8::new(0) };
 
 pub const fn vial_device_settings() -> VialDeviceSettings<'static> {
     VialDeviceSettings {
-        setting_keys: {
-            #[cfg(feature = "qube")]
-            {
-                &QUBE_SETTING_KEYS
-            }
-            #[cfg(not(feature = "qube"))]
-            {
-                &SETTING_KEYS
-            }
-        },
+        setting_keys: &SETTING_KEYS,
         get_setting,
         set_setting,
         serialize,
@@ -84,15 +70,13 @@ fn get_setting(qsid: u16, out: &mut [u8]) -> Option<usize> {
             if cfg!(feature = "qube") {
                 (setting(IDX_AUTO_LAYER_TIMEOUT) & 31).min(crate::velvet_pointing::timeout_max())
             } else {
-                setting(IDX_AUTO_LAYER_TIMEOUT).min(5)
+                setting(IDX_AUTO_LAYER_TIMEOUT).min(crate::velvet_pointing::timeout_max())
             }
         }
         328 => flag(FLAG_INVERT_SCROLL_X) as u8,
         330 => flag(FLAG_INVERT_TEXT_X) as u8,
         334 => (!flag(FLAG_TRACKBALL_DISABLED)) as u8,
-        #[cfg(feature = "qube")]
         335 => crate::velvet_pointing::auto_layer_controls(&settings_packet()).1 as u8,
-        #[cfg(feature = "qube")]
         339 => crate::velvet_pointing::auto_layer_controls(&settings_packet()).0,
         _ => return None,
     };
@@ -126,7 +110,6 @@ fn set_setting(qsid: u16, value: &[u8]) -> bool {
         328 => set_flag(FLAG_INVERT_SCROLL_X, value != 0),
         330 => set_flag(FLAG_INVERT_TEXT_X, value != 0),
         334 => set_flag(FLAG_TRACKBALL_DISABLED, value == 0),
-        #[cfg(feature = "qube")]
         335 | 339 => {
             let mut packet = settings_packet();
             let (threshold, deactivate) = crate::velvet_pointing::auto_layer_controls(&packet);

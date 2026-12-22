@@ -1,0 +1,4 @@
+// Append-only stored and wire IDs; the client may sort their display order.
+[
+    250, 500, 750, 1000, 1250, 1500, 50, 100, 150, 200, 300, 350, 400, 450, 1750, 2000, 2250, 2500, 2750, 3000,
+]
