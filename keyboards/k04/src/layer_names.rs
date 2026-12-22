@@ -13,6 +13,7 @@ const LAYER_NAME_QSID_BASE: u16 = 200;
 const STORAGE_MARKER: u8 = 0xE4;
 const STORAGE_VERSION: u8 = 5;
 const QUBE_DISPLAY_STORAGE_VERSION: u8 = 6;
+const QUBE_TOUCH_POWER_STORAGE_VERSION: u8 = 7;
 const ENCODER_STEPS_STORAGE_VERSION: u8 = 4;
 const REMOVED_HOST_TIMEOUT_STORAGE_VERSION: u8 = 3;
 const PREVIOUS_STORAGE_VERSION: u8 = 2;
@@ -25,21 +26,25 @@ const LEGACY_LAYER_NAMES_STORAGE_OFFSET: usize = MODULE_STORAGE_OFFSET + LEGACY_
 
 pub type LayerNameString = heapless::String<LAYER_NAME_MAX>;
 
-const BASE_SETTING_KEYS: [u16; 84] = [
+const BASE_SETTING_KEYS: [u16; 86] = [
     120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142,
-    143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212,
+    143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212,
     213, 214, 215, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319,
     320, 321, 322, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335,
 ];
 
-const EXPOSED_BASE_SETTINGS: usize = if crate::board::K04_EXTENDED_SETTINGS { 82 } else { 84 };
+const EXPOSED_BASE_SETTINGS: usize = BASE_SETTING_KEYS.len()
+    - if crate::board::K04_EXTENDED_SETTINGS { 2 } else { 0 }
+    - if TOUCH_POWER_SETTING { 0 } else { 2 };
 const SETTING_KEYS: [u16; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 } else { 0 }] = {
     let mut keys = [0; EXPOSED_BASE_SETTINGS + if cfg!(feature = "qube") { 3 } else { 0 }];
     let mut i = 0;
     let mut out = 0;
     while i < BASE_SETTING_KEYS.len() {
         let key = BASE_SETTING_KEYS[i];
-        if !(crate::board::K04_EXTENDED_SETTINGS && (key == 325 || key == 326)) {
+        if !((crate::board::K04_EXTENDED_SETTINGS && (key == 325 || key == 326))
+            || (!TOUCH_POWER_SETTING && (key == 153 || key == 154)))
+        {
             keys[out] = key;
             out += 1;
         }
@@ -99,6 +104,7 @@ fn set_display_setting(qsid: u16, value: u8) {
 }
 
 const MODULE_SETTINGS_VERSION: u8 = if cfg!(feature = "standalone") { 10 } else { 9 };
+const TOUCH_POWER_SETTING: bool = option_env!("RMK_K04_TOUCHPAD_POWER_SETTING").is_some();
 const LEGACY_TIMEOUT_SETTINGS_VERSION: u8 = 9;
 const AUTO_LAYER_TIMEOUT_MAX_INDEX: u8 = if crate::board::K04_EXTENDED_SETTINGS {
     if cfg!(feature = "standalone") { 19 } else { 11 }
@@ -129,7 +135,7 @@ const _: () = {
     assert!(migrate_legacy_timeout_index(4) == 12);
     assert!(migrate_legacy_timeout_index(5) == 13);
 };
-const MODULE_SETTINGS_LEN: usize = 46;
+const MODULE_SETTINGS_LEN: usize = 47;
 const LEGACY_MODULE_SETTINGS_STORAGE_LEN: usize = 32;
 const V4_MODULE_SETTINGS_STORAGE_LEN: usize = 33;
 const MODULE_SETTINGS_STORAGE_LEN: usize = 34;
@@ -171,6 +177,8 @@ const IDX_RIGHT_ENCODER_STEPS: usize = 44;
 // Ball travel before the auto layer switches, 0..=100 over 0..=255 sensor
 // counts (the Qube converts); 0 = first count.
 const IDX_AUTO_LAYER_THRESHOLD: usize = 45;
+// Disable bits: zero means both sides retain the legacy power-saving policy.
+const IDX_TOUCH_POWER_DISABLED: usize = 46;
 
 const FLAG_LEFT_INVERT_SCROLL_Y: u8 = 1 << 0;
 const FLAG_RIGHT_INVERT_SCROLL_Y: u8 = 1 << 1;
@@ -400,6 +408,14 @@ fn serialize() -> VialDeviceSettingsData {
     #[cfg(feature = "qube")]
     {
         data.data[1] = QUBE_DISPLAY_STORAGE_VERSION;
+        if TOUCH_POWER_SETTING {
+            data.data[1] = QUBE_TOUCH_POWER_STORAGE_VERSION;
+            // Qube brightness owns bits 1..=7 of byte 28. Store the two
+            // touchpad flags in the retired host-disconnect nibble instead.
+            let flags = (data.data[MODULE_STORAGE_OFFSET + 28] >> 2) & 3;
+            data.data[MODULE_STORAGE_OFFSET + 28] &= 0x01;
+            data.data[MODULE_STORAGE_OFFSET + 29] = (data.data[MODULE_STORAGE_OFFSET + 29] & 0xf0) | flags;
+        }
         // The last palette byte uses bit 0; encoder-step nibbles use bits 0..2.
         // Store dongle-only settings in that padding, without shrinking layer names.
         data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY.snapshot()[0] << 1;
@@ -414,7 +430,7 @@ fn deserialize(bytes: &[u8]) {
     }
     if bytes.first() == Some(&STORAGE_MARKER) {
         let profile = match bytes.get(1).copied() {
-            Some(QUBE_DISPLAY_STORAGE_VERSION)
+            Some(QUBE_DISPLAY_STORAGE_VERSION | QUBE_TOUCH_POWER_STORAGE_VERSION)
                 if cfg!(feature = "qube") && bytes.len() >= LAYER_NAMES_STORAGE_OFFSET =>
             {
                 Some((LAYER_NAMES_STORAGE_OFFSET, false, false))
@@ -439,7 +455,7 @@ fn deserialize(bytes: &[u8]) {
             _ => None,
         };
         if let Some((layer_names_offset, migrate_placeholders, reset_reserved_timeout)) = profile {
-            if bytes[1] == QUBE_DISPLAY_STORAGE_VERSION {
+            if matches!(bytes[1], QUBE_DISPLAY_STORAGE_VERSION | QUBE_TOUCH_POWER_STORAGE_VERSION) {
                 let mut module_data = [0u8; MODULE_SETTINGS_STORAGE_LEN];
                 module_data.copy_from_slice(&bytes[MODULE_STORAGE_OFFSET..layer_names_offset]);
                 set_display_setting(336, module_data[28] >> 1);
@@ -447,6 +463,12 @@ fn deserialize(bytes: &[u8]) {
                 set_display_setting(338, module_data[32] >> 7);
                 module_data[28] &= 0x01;
                 module_data[32] &= 0x77;
+                if bytes[1] == QUBE_TOUCH_POWER_STORAGE_VERSION {
+                    // Convert the Qube record back to the shared module layout.
+                    // Version 6 never treats its retired timeout as touchpad flags.
+                    module_data[28] |= (module_data[29] & 3) << 2;
+                    module_data[29] = (module_data[29] & 0xf0) | MODULE_DEFAULTS[IDX_RESERVED_HOST_DISCONNECT_TIMEOUT];
+                }
                 deserialize_module_settings(&module_data);
             } else {
                 deserialize_module_settings(&bytes[MODULE_STORAGE_OFFSET..layer_names_offset]);
@@ -622,6 +644,7 @@ fn module_get_setting(qsid: u16, out: &mut [u8]) -> Option<usize> {
 const fn module_qsid_width(qsid: u16) -> Option<usize> {
     match qsid {
         336..=338 if cfg!(feature = "qube") => Some(1),
+        153 | 154 if TOUCH_POWER_SETTING => Some(1),
         120..=152 | 300..=315 | 317..=335 => Some(1),
         316 => Some(2),
         _ => None,
@@ -671,6 +694,11 @@ fn module_set_setting(qsid: u16, data: &[u8]) -> bool {
         150 => module_set_module_selection(1, value),
         151 => module_set_touch_gestures(0, value != 0),
         152 => module_set_touch_gestures(1, value != 0),
+        153 | 154 if TOUCH_POWER_SETTING && value <= 1 => {
+            let bit = 1 << (qsid - 153);
+            let old = module_byte(IDX_TOUCH_POWER_DISABLED);
+            module_set_byte(IDX_TOUCH_POWER_DISABLED, (old & !bit) | if value == 0 { bit } else { 0 });
+        }
         300..=315 => module_set_layer_color_index((qsid - 300) as u8, value.min(24)),
         316 => module_set_byte(IDX_LED_BRIGHTNESS, value),
         317 => module_set_byte(IDX_LED_TIMEOUT_SEC, value),
@@ -732,6 +760,10 @@ fn module_profile_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
         data[1 + usize::from(profile)] = module_bt_profile_color_index(profile);
         profile += 1;
     }
+    if TOUCH_POWER_SETTING {
+        // Profile snapshots historically zero-filled all bytes after the five colors.
+        data[6] = module_byte(IDX_TOUCH_POWER_DISABLED) & 3;
+    }
     data
 }
 
@@ -742,6 +774,10 @@ fn module_encoder_settings_sync_packet() -> [u8; MODULE_SETTINGS_SYNC_LEN] {
     data[2] = module_byte(IDX_RIGHT_ENCODER_STEPS).min(7);
     // Read by the Qube pointing processor (QUBE_ENCODER_PACKET_AUTO_LAYER_THRESHOLD).
     data[3] = module_byte(IDX_AUTO_LAYER_THRESHOLD);
+    if TOUCH_POWER_SETTING {
+        // A presence bit keeps legacy encoder snapshots from overriding the profile snapshot.
+        data[4] = 0x80 | (module_byte(IDX_TOUCH_POWER_DISABLED) & 3);
+    }
     data
 }
 
@@ -789,6 +825,7 @@ fn module_qsid_value(qsid: u16) -> Option<u8> {
     Some(match qsid {
         #[cfg(feature = "qube")]
         336..=338 => DISPLAY.snapshot()[usize::from(qsid - 336)],
+        153 | 154 if TOUCH_POWER_SETTING => (module_byte(IDX_TOUCH_POWER_DISABLED) >> (qsid - 153) & 1) ^ 1,
         120 => module_byte(IDX_LEFT_BALL_DPI),
         121 => module_byte(IDX_RIGHT_BALL_DPI),
         122 => module_byte(IDX_LEFT_TOUCH_DPI),
@@ -882,6 +919,10 @@ fn serialize_module_settings() -> [u8; MODULE_SETTINGS_STORAGE_LEN] {
         // Bit 1 was zero in all legacy serializers; preserve color bit 0 and Auto bits 6/7.
         data[28] |= (module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x10) >> 3;
     }
+    if TOUCH_POWER_SETTING {
+        // Standalone uses this padding directly; the Qube wrapper relocates it.
+        data[28] |= (module_byte(IDX_TOUCH_POWER_DISABLED) & 3) << 2;
+    }
     data[29] = (module_byte(IDX_RESERVED_HOST_DISCONNECT_TIMEOUT) & 0x0f)
         | ((module_byte(IDX_LEFT_ENCODER_INTERVAL).min(9) & 0x0f) << 4);
     data[30] = (module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x0f)
@@ -936,6 +977,9 @@ fn deserialize_module_settings(data: &[u8]) {
     while i < 21 {
         module_set_bt_profile_color_index(i - 16, unpack_color(data, 15, i).min(24));
         i += 1;
+    }
+    if TOUCH_POWER_SETTING {
+        MODULE_SETTINGS[IDX_TOUCH_POWER_DISABLED].store((data[28] >> 2) & 3, Ordering::Relaxed);
     }
     MODULE_SETTINGS[IDX_RESERVED_HOST_DISCONNECT_TIMEOUT].store(data[29] & 0x0f, Ordering::Relaxed);
     MODULE_SETTINGS[IDX_LEFT_ENCODER_INTERVAL].store((data[29] >> 4).min(9), Ordering::Relaxed);

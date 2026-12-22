@@ -92,6 +92,7 @@ pub struct Touchpad {
     device_id: u8,
     side: u8,
     ready: bool,
+    power_saving: bool,
     suspended: bool,
     read_failures: u8,
     multi_finger_samples: u8,
@@ -113,6 +114,7 @@ impl Touchpad {
             device_id,
             side: side_for_device_id(device_id),
             ready: false,
+            power_saving: crate::board::TOUCHPAD_POWER_SAVING,
             suspended: false,
             read_failures: 0,
             multi_finger_samples: 0,
@@ -184,7 +186,13 @@ impl Touchpad {
     }
 
     async fn poll_once(&mut self) {
-        if !self.ready {
+        if self.ready {
+            let power_saving = module_settings::touchpad_power_saving(self.side);
+            if self.power_saving != power_saving && !self.apply_power_saving(power_saving).await {
+                self.reset();
+                return;
+            }
+        } else {
             if !self.init().await {
                 self.schedule_next_probe(Instant::now());
                 return;
@@ -237,7 +245,7 @@ impl Touchpad {
         if active_sample {
             self.last_activity = now;
         }
-        self.poll_interval = touch_poll_interval(now.duration_since(self.last_activity));
+        self.poll_interval = touch_poll_interval(now.duration_since(self.last_activity), self.power_saving);
         self.next_poll = now + self.poll_interval;
 
         if now.duration_since(self.last_report) >= TOUCH_REPORT_INTERVAL {
@@ -260,16 +268,13 @@ impl Touchpad {
             return false;
         }
 
+        let power_saving = module_settings::touchpad_power_saving(self.side);
+        let (idle_report_rate, idle_timeout) = touch_idle_registers(power_saving);
         let mut ok = true;
         ok &= self.write_u16(REG_REPORT_RATE_ACTIVE, REPORT_RATE_ACTIVE_MS).await;
         ok &= self
             .write_u16(REG_REPORT_RATE_IDLE_TOUCH, REPORT_RATE_IDLE_TOUCH_MS)
             .await;
-        let idle_report_rate = if crate::board::TOUCHPAD_POWER_SAVING {
-            REPORT_RATE_IDLE_MS
-        } else {
-            REPORT_RATE_ACTIVE_MS
-        };
         ok &= self.write_u16(REG_REPORT_RATE_IDLE, idle_report_rate).await;
         ok &= self.write_u16(REG_REPORT_RATE_LP1, REPORT_RATE_LP1_MS).await;
         ok &= self.write_u16(REG_REPORT_RATE_LP2, REPORT_RATE_LP2_MS).await;
@@ -277,12 +282,6 @@ impl Touchpad {
         ok &= self
             .write_u8(REG_IDLE_TOUCH_MODE_TIMEOUT, IDLE_TOUCH_MODE_TIMEOUT_SECS)
             .await;
-        // IQS5xx timeout 255 disables the idle-to-LP1/LP2 transition, as in QMK.
-        let idle_timeout = if crate::board::TOUCHPAD_POWER_SAVING {
-            IDLE_MODE_TIMEOUT_SECS
-        } else {
-            u8::MAX
-        };
         ok &= self.write_u8(REG_IDLE_MODE_TIMEOUT, idle_timeout).await;
         ok &= self.write_u8(REG_LP1_MODE_TIMEOUT, LP1_MODE_TIMEOUT_20_SECS).await;
         ok &= self.write_u8(REG_SYSTEM_CONFIG_1, 0x46).await;
@@ -307,6 +306,7 @@ impl Touchpad {
         ok &= self.end_session().await;
 
         if ok {
+            self.power_saving = power_saving;
             self.ready = true;
             self.suspended = false;
             self.read_failures = 0;
@@ -317,6 +317,23 @@ impl Touchpad {
             self.last_activity = now;
             self.unavailable_since = None;
             self.clear_motion_state();
+        }
+        ok
+    }
+
+    async fn apply_power_saving(&mut self, enabled: bool) -> bool {
+        // A read opens the session and retries the expected first NACK in LP.
+        if self.read_u16(REG_PRODUCT_NUMBER).await.unwrap_or(0) == 0 {
+            let _ = self.end_session().await;
+            return false;
+        }
+        let (rate, timeout) = touch_idle_registers(enabled);
+        let mut ok = self.write_u16(REG_REPORT_RATE_IDLE, rate).await;
+        ok &= self.write_u8(REG_IDLE_MODE_TIMEOUT, timeout).await;
+        ok &= self.end_session().await;
+        if ok {
+            self.power_saving = enabled;
+            self.poll_interval = touch_poll_interval(Instant::now().duration_since(self.last_activity), enabled);
         }
         ok
     }
@@ -653,8 +670,17 @@ fn scroll_delta(x: i16, y: i16) -> Option<(i16, i16)> {
     None
 }
 
-fn touch_poll_interval(idle_for: Duration) -> Duration {
-    if !crate::board::TOUCHPAD_POWER_SAVING {
+fn touch_idle_registers(power_saving: bool) -> (u16, u8) {
+    if power_saving {
+        (REPORT_RATE_IDLE_MS, IDLE_MODE_TIMEOUT_SECS)
+    } else {
+        // IQS5xx timeout 255 disables the autonomous idle-to-LP transition.
+        (REPORT_RATE_ACTIVE_MS, u8::MAX)
+    }
+}
+
+fn touch_poll_interval(idle_for: Duration, power_saving: bool) -> Duration {
+    if !power_saving {
         return Duration::from_millis(REPORT_RATE_ACTIVE_MS as u64);
     }
     let interval_ms = if idle_for < TOUCH_ACTIVE_POLL_WINDOW {

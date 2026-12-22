@@ -5,7 +5,9 @@ use rmk::event::{PeripheralSettingsEvent, SleepStateEvent};
 use rmk::macros::processor;
 
 const VERSION: u8 = if cfg!(feature = "standalone") { 10 } else { 9 };
-const SETTINGS_LEN: usize = 45;
+const SETTINGS_LEN: usize = 46;
+const TOUCH_POWER_SETTING: bool = option_env!("RMK_K04_TOUCHPAD_POWER_SETTING").is_some();
+const IDX_TOUCH_POWER_DISABLED: usize = 45;
 const TOUCH_DPI_BASE: u16 = 400;
 
 const IDX_LEFT_MODE: usize = 1;
@@ -156,6 +158,11 @@ pub fn scale_touch_delta(value: i16, side: u8) -> i16 {
     scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 
+pub fn touchpad_power_saving(side: u8) -> bool {
+    crate::board::TOUCHPAD_POWER_SAVING
+        && (!TOUCH_POWER_SETTING || byte(IDX_TOUCH_POWER_DISABLED) & (1 << side.min(1)) == 0)
+}
+
 pub fn touch_gestures_enabled(side: u8) -> bool {
     let mask = if side == 0 {
         AUTO_FLAG_TOUCH_GESTURES_LEFT
@@ -193,6 +200,9 @@ pub async fn wait_for_module_sleep_change(current: bool) -> bool {
 pub(crate) fn apply_settings_packet(data: &[u8; 27]) {
     if data[0] == VERSION | 0x40 {
         ensure_initialized();
+        if TOUCH_POWER_SETTING && data[4] & 0x80 != 0 {
+            SETTINGS[IDX_TOUCH_POWER_DISABLED].store(data[4] & 3, Ordering::Relaxed);
+        }
         let left_steps = data[1].min(7);
         let right_steps = data[2].min(7);
         SETTINGS[IDX_LEFT_ENCODER_STEPS].store(left_steps, Ordering::Relaxed);
@@ -202,6 +212,9 @@ pub(crate) fn apply_settings_packet(data: &[u8; 27]) {
         return;
     }
     if data[0] == VERSION | 0x80 {
+        if TOUCH_POWER_SETTING {
+            SETTINGS[IDX_TOUCH_POWER_DISABLED].store(data[6] & 3, Ordering::Relaxed);
+        }
         let mut profile = 0usize;
         while profile < 5 {
             SETTINGS[IDX_BT_PROFILE_COLORS + profile].store(data[1 + profile].min(24), Ordering::Relaxed);
