@@ -2,6 +2,7 @@
 """Exercise Qube display settings through the firmware's actual Vial callbacks."""
 from pathlib import Path
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -239,11 +240,55 @@ fn display_settings_vial_and_storage_round_trip() {
         assert_eq!((api.serialize)().data[1],5);
     }
 }
+
+#[cfg(feature="qube")]
+#[test]
+fn qube_touchpad_power_round_trips_independently_of_display() {
+    let api = layer_names::vial_device_settings();
+    let get = |id| { let mut out=[0]; assert_eq!((api.get_setting)(id,&mut out),Some(1)); out[0] };
+    for brightness in [0, 6, 32, 99, 100] {
+        for (left, right) in [(0,1), (1,0), (0,0), (1,1)] {
+            (api.deserialize)(&[]);
+            let settings = [(336,brightness),(337,1),(338,0),(325,9),(332,7),(333,6),(153,left),(154,right)];
+            for (id,value) in settings { assert!((api.set_setting)(id,&[value])); }
+            for id in 200..214 { assert!((api.set_setting)(id,b"abcdefghijkl")); }
+            let saved = (api.serialize)();
+            (api.deserialize)(&[]);
+            (api.deserialize)(&saved.data[..usize::from(saved.len)]);
+            for (id,value) in settings { assert_eq!(get(id),value,"brightness={brightness}, left={left}, right={right}, qsid={id}"); }
+            let mut out=[0;16];
+            assert_eq!((api.get_setting)(213,&mut out),Some(13));
+            assert_eq!(&out[..12],b"abcdefghijkl");
+        }
+    }
+}
+
+#[cfg(feature="qube")]
+#[test]
+fn qube_touchpad_power_loads_existing_v6_without_reinterpreting_brightness_or_reserved_nibble() {
+    let api = layer_names::vial_device_settings();
+    let get = |id| { let mut out=[0]; assert_eq!((api.get_setting)(id,&mut out),Some(1)); out[0] };
+    // Legacy v6 layout: 2-byte header, 34-byte module block, compact layer names.
+    let mut previous = [0; 41];
+    previous[..3].copy_from_slice(&[0xE4, 6, 9]);
+    previous[2+28] = 37 << 1;
+    previous[2+32] = 5 | (1 << 3) | (6 << 4);
+    previous[36..].copy_from_slice(b"\x04Base");
+    for retired_timeout in 0..=15 {
+        previous[2+29] = (9 << 4) | retired_timeout;
+        (api.deserialize)(&previous);
+        assert_eq!([get(153),get(154),get(336),get(337),get(338),get(325),get(332),get(333)], [1,1,37,1,0,9,5,6]);
+        let mut name=[0;16];
+        assert_eq!((api.get_setting)(200,&mut name),Some(5));
+        assert_eq!(&name[..4],b"Base");
+    }
+}
 '''
 with tempfile.TemporaryDirectory(prefix='qube-settings-test-') as d:
     path=Path(d)/'test.rs'
     path.write_text(prefix+'\nmod layer_names {\nuse crate::heapless;\n'+source+'\n}\n'+tests)
     for feature in ['qube','standalone']:
         binary=Path(d)/feature
-        subprocess.run([shutil.which('rustc') or str(Path.home()/'.cargo/bin/rustc'),'--edition=2024','--test','--cfg',f'feature="{feature}"',str(path),'-o',str(binary)],check=True)
+        subprocess.run([shutil.which('rustc') or str(Path.home()/'.cargo/bin/rustc'),'--edition=2024','--test','--cfg',f'feature="{feature}"',str(path),'-o',str(binary)],check=True,
+                       env=os.environ | {'RMK_K04_TOUCHPAD_POWER_SETTING': '1'})
         subprocess.run([str(binary),'--test-threads=1'],check=True)

@@ -13,6 +13,7 @@ const LAYER_NAME_QSID_BASE: u16 = 200;
 const STORAGE_MARKER: u8 = 0xE4;
 const STORAGE_VERSION: u8 = 5;
 const QUBE_DISPLAY_STORAGE_VERSION: u8 = 6;
+const QUBE_TOUCH_POWER_STORAGE_VERSION: u8 = 7;
 const ENCODER_STEPS_STORAGE_VERSION: u8 = 4;
 const REMOVED_HOST_TIMEOUT_STORAGE_VERSION: u8 = 3;
 const PREVIOUS_STORAGE_VERSION: u8 = 2;
@@ -407,6 +408,14 @@ fn serialize() -> VialDeviceSettingsData {
     #[cfg(feature = "qube")]
     {
         data.data[1] = QUBE_DISPLAY_STORAGE_VERSION;
+        if TOUCH_POWER_SETTING {
+            data.data[1] = QUBE_TOUCH_POWER_STORAGE_VERSION;
+            // Qube brightness owns bits 1..=7 of byte 28. Store the two
+            // touchpad flags in the retired host-disconnect nibble instead.
+            let flags = (data.data[MODULE_STORAGE_OFFSET + 28] >> 2) & 3;
+            data.data[MODULE_STORAGE_OFFSET + 28] &= 0x01;
+            data.data[MODULE_STORAGE_OFFSET + 29] = (data.data[MODULE_STORAGE_OFFSET + 29] & 0xf0) | flags;
+        }
         // The last palette byte uses bit 0; encoder-step nibbles use bits 0..2.
         // Store dongle-only settings in that padding, without shrinking layer names.
         data.data[MODULE_STORAGE_OFFSET + 28] |= DISPLAY.snapshot()[0] << 1;
@@ -421,7 +430,7 @@ fn deserialize(bytes: &[u8]) {
     }
     if bytes.first() == Some(&STORAGE_MARKER) {
         let profile = match bytes.get(1).copied() {
-            Some(QUBE_DISPLAY_STORAGE_VERSION)
+            Some(QUBE_DISPLAY_STORAGE_VERSION | QUBE_TOUCH_POWER_STORAGE_VERSION)
                 if cfg!(feature = "qube") && bytes.len() >= LAYER_NAMES_STORAGE_OFFSET =>
             {
                 Some((LAYER_NAMES_STORAGE_OFFSET, false, false))
@@ -446,7 +455,7 @@ fn deserialize(bytes: &[u8]) {
             _ => None,
         };
         if let Some((layer_names_offset, migrate_placeholders, reset_reserved_timeout)) = profile {
-            if bytes[1] == QUBE_DISPLAY_STORAGE_VERSION {
+            if matches!(bytes[1], QUBE_DISPLAY_STORAGE_VERSION | QUBE_TOUCH_POWER_STORAGE_VERSION) {
                 let mut module_data = [0u8; MODULE_SETTINGS_STORAGE_LEN];
                 module_data.copy_from_slice(&bytes[MODULE_STORAGE_OFFSET..layer_names_offset]);
                 set_display_setting(336, module_data[28] >> 1);
@@ -454,6 +463,12 @@ fn deserialize(bytes: &[u8]) {
                 set_display_setting(338, module_data[32] >> 7);
                 module_data[28] &= 0x01;
                 module_data[32] &= 0x77;
+                if bytes[1] == QUBE_TOUCH_POWER_STORAGE_VERSION {
+                    // Convert the Qube record back to the shared module layout.
+                    // Version 6 never treats its retired timeout as touchpad flags.
+                    module_data[28] |= (module_data[29] & 3) << 2;
+                    module_data[29] = (module_data[29] & 0xf0) | MODULE_DEFAULTS[IDX_RESERVED_HOST_DISCONNECT_TIMEOUT];
+                }
                 deserialize_module_settings(&module_data);
             } else {
                 deserialize_module_settings(&bytes[MODULE_STORAGE_OFFSET..layer_names_offset]);
@@ -905,7 +920,7 @@ fn serialize_module_settings() -> [u8; MODULE_SETTINGS_STORAGE_LEN] {
         data[28] |= (module_byte(IDX_AUTO_LAYER_TIMEOUT).min(AUTO_LAYER_TIMEOUT_MAX_INDEX) & 0x10) >> 3;
     }
     if TOUCH_POWER_SETTING {
-        // Bits 2/3 were zero in older records; keep the version and offsets.
+        // Standalone uses this padding directly; the Qube wrapper relocates it.
         data[28] |= (module_byte(IDX_TOUCH_POWER_DISABLED) & 3) << 2;
     }
     data[29] = (module_byte(IDX_RESERVED_HOST_DISCONNECT_TIMEOUT) & 0x0f)
