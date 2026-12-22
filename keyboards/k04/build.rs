@@ -48,6 +48,9 @@ fn main() {
     let product_id = generate_vial_config(&vial_path);
     validate_keyboard_product_id(&keyboard_path, product_id);
     validate_topology_feature(product_id);
+    if is_standalone(product_id) || is_qube(product_id) {
+        println!("cargo:rustc-env=RMK_K04_TOUCHPAD_POWER_SETTING=1");
+    }
     println!("cargo:rerun-if-changed=../common/qube_profiles.rs");
     println!("cargo:rustc-check-cfg=cfg(qube_static_keymap)");
     println!("cargo:rustc-check-cfg=cfg(qube_k04_screen)");

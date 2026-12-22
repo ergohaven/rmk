@@ -17,7 +17,7 @@ source = (ROOT / 'keyboards/k04/src/touchpad.rs').read_text()
 constants = '\n'.join(line for line in source.splitlines() if line.startswith('const '))
 methods = '\n'.join(block(source, 'async fn ' + name + '(')
                     for name in ['init', 'enter_sleep', 'resume_from_sleep', 'deactivate'])
-poll = block(source, 'fn touch_poll_interval(')
+poll = '\n'.join(block(source, 'fn ' + name + '(') for name in ['touch_idle_registers', 'touch_poll_interval'])
 # A policy must not move selection/suspend admission out of the shared run loop.
 loop = block(source, 'async fn run_loop(')
 assert 'if !selection.allows(module_settings::ModuleSelection::Touchpad)' in loop
@@ -48,10 +48,13 @@ impl std::ops::Add<Duration> for Instant {
 struct Timer;
 impl Timer { async fn after(_: Duration) {} }
 mod board { @BOARD@ }
+mod module_settings { pub fn touchpad_power_saving(_: u8) -> bool { super::board::TOUCHPAD_POWER_SAVING } }
 @CONSTANTS@
 #[derive(Default)]
 struct Touchpad {
     ready: bool,
+    power_saving: bool,
+    side: u8,
     suspended: bool,
     read_failures: u8,
     next_probe: Instant,
@@ -93,7 +96,7 @@ fn selected_pad_keeps_the_boards_idle_polling_policy() {
     for (idle_ms, k04_ms) in [(0, 8), (999, 8), (1000, 40), (5999, 40),
                               (6000, 160), (25999, 160), (26000, 160), (3600000, 160)] {
         let expected = if cfg!(phenom) { 8 } else { k04_ms };
-        assert_eq!(touch_poll_interval(Duration::from_millis(idle_ms)).as_millis(),
+        assert_eq!(touch_poll_interval(Duration::from_millis(idle_ms), board::TOUCHPAD_POWER_SAVING).as_millis(),
                    expected, "idle {idle_ms} ms");
     }
 }

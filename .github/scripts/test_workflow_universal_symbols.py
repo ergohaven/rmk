@@ -33,6 +33,15 @@ def before_current_release(path, payload=None):
     current = (ROOT / path).read_bytes() if payload is None else payload
     if path not in RELEASE['descriptor_hashes']:
         return current
+    if path.startswith('keyboards/k04/vial') and path.endswith('.json'):
+        # Undo only the two approved fields before checking historical bytes.
+        for qsid, gesture in [(153, 151), (154, 152)]:
+            previous_line = (f'                {{ "type": "boolean", "title": "Touch gestures", '
+                             f'"qsid": {gesture}, "bit": 0 }},\n').encode()
+            added_line = (f'                {{ "type": "boolean", "title": "Touchpad power saving", '
+                          f'"qsid": {qsid}, "bit": 0 }},\n').encode()
+            assert current.count(previous_line + added_line) == 1, (path, qsid)
+            current = current.replace(previous_line + added_line, previous_line, 1)
     definition = json.loads(current)
     assert definition['firmware']['version'] == definition['firmwareVersion'] == CURRENT_RELEASE, path
     previous, count = re.subn(
