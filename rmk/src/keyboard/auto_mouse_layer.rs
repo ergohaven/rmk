@@ -27,7 +27,8 @@ use crate::AUTO_MOUSE_LAYER_MAX_NUM;
 use crate::config::AutoMouseLayerConfig;
 use crate::core_traits::Runnable;
 use crate::event::{
-    ActionEvent, AutoMouseLayerConfigEvent, EventSubscriber, LayerChangeEvent, PointingEvent, SubscribableEvent,
+    ActionEvent, AutoMouseLayerConfigEvent, EventSubscriber, KeyboardEventSource, LayerChangeEvent, PointingEvent,
+    SubscribableEvent,
 };
 use crate::keymap::KeyMap;
 use crate::processor::Processor;
@@ -162,7 +163,11 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
     async fn on_action_event(&mut self, event: ActionEvent) {
         #[cfg(feature = "ergohaven_layer_cycling")]
         self.sync_manual_layer_generation();
-        if !event.keyboard_event.pressed || !self.any_action_event_configured {
+        // Caret motion emits direct arrow events; the ball must not switch off its own layer.
+        if !event.keyboard_event.pressed
+            || matches!(event.keyboard_event.source, KeyboardEventSource::KeyCode(_))
+            || !self.any_action_event_configured
+        {
             return;
         }
         if !self.entries.iter().any(|e| e.self_activated || e.qube_policy) {
