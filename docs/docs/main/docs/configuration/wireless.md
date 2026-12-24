@@ -10,6 +10,8 @@ To enable BLE, add `enabled = true` under the `[ble]` section.
 [ble]
 # Whether to enable BLE feature
 enabled = true
+# Optional layer for each Bluetooth profile, starting at profile 0.
+# profile_layers = [1, 0, 0]
 # Set the BLE tx power; higher means better signal but more power consumption. For nRF52840 the maximum tx power is 8.
 # nRF52 only, ignored on other chips
 default_tx_power = 0
@@ -26,6 +28,55 @@ host_advertising = true
 # nRF only: spacing of the central's connections, in microseconds. Unset keeps 7500.
 # central_acl_event_spacing_us = 3750
 ```
+
+### Layers by Bluetooth profile
+
+Use `profile_layers` under `[ble]` in `keyboard.toml` to switch layers automatically
+when you switch Bluetooth profiles. The first entry controls profile 0, the second
+controls profile 1, and so on. A value of `0` means no extra layer.
+
+For example, suppose you use a Mac on profile 0 and a Windows PC on profile 1.
+You want the same thumb key to send Command on the Mac and Ctrl everywhere else.
+With RMK's default three profiles, add one line to your existing `[ble]` section.
+
+```toml
+[ble]
+enabled = true
+profile_layers = [1, 0, 0]
+```
+
+Assign `LCtrl` to the thumb key on layer 0 and `LGui` (Command on macOS) to the
+same key on layer 1. Leave the other keys on layer 1 transparent so they use
+layer 0. Rebuild and flash the firmware after changing `keyboard.toml`.
+
+| Active output | Layers in this example | Thumb key |
+| --- | --- | --- |
+| Bluetooth profile 0 (Mac) | Layer 1 over layer 0 | Command |
+| Bluetooth profile 1 (Windows) | Layer 0 | Ctrl |
+| Bluetooth profile 2 | Layer 0 | Ctrl |
+| USB | Layer 0 | Ctrl |
+
+RMK follows the profile number without detecting the host operating system.
+The list length must match `ble_profiles_num` under `[rmk]`. Each layer number must be less than
+the number of keymap layers. Profiles can share a layer. For five profiles with
+independent layers, use `profile_layers = [1, 2, 3, 4, 5]`.
+
+::: warning Keep momentary layers separate
+Reserve the nonzero layers in `profile_layers` for profile switching. For example,
+with `profile_layers = [1, 0, 0]`, assign Fn to `MO(2)` if layer 2 is available.
+If you use `MO(1)` instead, holding Fn when USB takes over and releasing it
+before Bluetooth reconnects can leave layer 1 active after reconnection.
+:::
+
+USB clears the profile layers and leaves unrelated layers, such as Fn, alone.
+If Bluetooth is preferred and USB temporarily takes over during sleep or a
+disconnect, returning to the same profile restores your manual layer changes.
+If USB is disconnected, the first key that wakes the Bluetooth host already
+uses that profile’s layer.
+Selecting USB explicitly always discards the override, even if USB is already
+preferred or the cable is unplugged. Switching to a different Bluetooth profile
+also discards it, even if USB stays active and the new host is out of range.
+Omit `profile_layers` to disable automatic switching.
 
 ### Host advertising
 

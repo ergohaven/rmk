@@ -203,6 +203,31 @@ impl crate::KeyboardTomlConfig {
         // Declarations live in subscriber_default.toml.
         apply_feature_subscriber_bumps(&mut events, active_features);
 
+        if let Some(layers) = self
+            .ble
+            .as_ref()
+            .filter(|ble| ble.enabled)
+            .and_then(|ble| ble.profile_layers.as_ref())
+        {
+            if layers.len() != rmk.ble_profiles_num {
+                return Err(format!(
+                    "keyboard.toml: [ble].profile_layers has {} entries, expected [rmk].ble_profiles_num ({})",
+                    layers.len(),
+                    rmk.ble_profiles_num
+                ));
+            }
+            for (slot, &layer) in layers.iter().enumerate() {
+                if usize::from(layer) >= keymap_layers {
+                    return Err(format!(
+                        "keyboard.toml: [ble].profile_layers[{slot}] = {layer} must be below the layer count ({keymap_layers})"
+                    ));
+                }
+            }
+            if let Some(event) = events.iter_mut().find(|event| event.name == "connection_status_change") {
+                event.subs += 1;
+            }
+        }
+
         // Each PointingDevice subscribes to the sleep state. Devices built by
         // hand in Rust are declared under `[event.sleep_state]` instead.
         let pointing_devices = self.pointing_device_count();
@@ -409,6 +434,53 @@ mod tests {
         BleConfig, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS, KeyboardTomlConfig, MIN_PASSKEY_ENTRY_TIMEOUT_SECS,
         SplitBoardConfig, SplitConfig,
     };
+
+    fn profile_config(setting: &str) -> KeyboardTomlConfig {
+        toml::from_str(&format!(
+            r#"
+            [layout]
+            rows = 1
+            cols = 1
+            [keymap]
+            layers = 4
+            [rmk]
+            ble_profiles_num = 2
+            [ble]
+            enabled = true
+            {setting}
+            "#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn ble_profile_layers_only_reserve_a_subscriber_when_configured() {
+        let subscribers = |setting: &str| {
+            let keyboard = profile_config(setting);
+            let constants = keyboard.build_constants(&["_ble"]).unwrap();
+            constants
+                .events
+                .iter()
+                .find(|event| event.name == "connection_status_change")
+                .unwrap()
+                .subs
+        };
+        assert_eq!(subscribers("profile_layers = [3, 0]"), subscribers("") + 1);
+    }
+
+    #[test]
+    fn ble_profile_layers_must_cover_exactly_the_configured_slots() {
+        for setting in ["profile_layers = [2]", "profile_layers = [1, 2, 3]"] {
+            let result = profile_config(setting).build_constants(&["_ble"]);
+            assert!(matches!(result, Err(message) if message.contains("ble_profiles_num")));
+        }
+    }
+
+    #[test]
+    fn ble_profile_layers_reject_a_layer_past_the_keymap() {
+        let result = profile_config("profile_layers = [1, 4]").build_constants(&["_ble"]);
+        assert!(matches!(result, Err(message) if message.contains("profile_layers[1]") && message.contains('4')));
+    }
 
     #[test]
     fn reserves_peripheral_maintenance_key_subscriber_only_for_native_split() {
