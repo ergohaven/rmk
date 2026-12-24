@@ -1,6 +1,8 @@
 use core::cell::Cell;
 
 use embassy_sync::blocking_mutex::Mutex;
+#[cfg(feature = "_ble")]
+use embassy_sync::signal::Signal;
 use rmk_types::ble::BleState;
 #[cfg(feature = "_ble")]
 use rmk_types::ble::BleStatus;
@@ -16,6 +18,10 @@ use crate::event::{ConnectionStatusChangeEvent, publish_event};
 /// change events fire on every transition.
 pub(crate) static CONNECTION_STATUS: Mutex<RawMutex, Cell<ConnectionStatus>> =
     Mutex::new(Cell::new(ConnectionStatus::new()));
+
+/// Repeating the USB selection resets profile layers without changing connection status.
+#[cfg(feature = "_ble")]
+pub(crate) static USB_RESELECTED: Signal<RawMutex, ()> = Signal::new();
 
 #[cfg(feature = "_ble")]
 static BLE_ADVERTISING_MODE: Mutex<RawMutex, Cell<BleAdvertisingMode>> =
@@ -149,6 +155,10 @@ pub(crate) fn set_preferred_connection(t: ConnectionType) {
 
 /// Set and persist the preferred transport when storage is available.
 pub(crate) async fn set_preferred_connection_persistent(t: ConnectionType) {
+    #[cfg(feature = "_ble")]
+    if t == ConnectionType::Usb && current_connection_status().preferred == t {
+        USB_RESELECTED.signal(());
+    }
     set_preferred_connection(t);
     #[cfg(feature = "storage")]
     crate::storage::store_unchecked(crate::storage::StorageItem::ConnectionType(t)).await;

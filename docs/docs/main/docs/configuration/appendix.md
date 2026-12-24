@@ -359,6 +359,8 @@ passkey_entry = false
 passkey_entry_timeout = 120
 # Advertise to a BLE host, defaults to true; false requires USB
 host_advertising = true
+# Optional overlay per BLE profile in slot order. Use 0 for no overlay.
+# profile_layers = [1, 0, 2]
 # nRF only: central connection event length in microseconds, unset keeps 7500
 # central_event_length_us = 3000
 # nRF only: central connection spacing in microseconds, at least the event length, unset keeps 7500

@@ -12,10 +12,7 @@ use rmk_types::connection::ConnectionType;
 use rmk_types::keycode::HidKeyCode;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 #[cfg(feature = "_ble")]
-use {
-    crate::ble::profile::BleProfileAction,
-    rmk_types::{ble::BleState, led_indicator::LedIndicator},
-};
+use {crate::ble::profile::BleProfileAction, rmk_types::led_indicator::LedIndicator};
 
 #[cfg(all(feature = "vial", feature = "_ble"))]
 use crate::VIAL_CHANNEL_SIZE;
@@ -132,22 +129,9 @@ fn report_channel(transport: ConnectionType) -> Option<&'static ReportChannel> {
     }
 }
 
-fn active_report_channel() -> Option<(ConnectionType, &'static ReportChannel)> {
-    let transport = crate::state::active_transport()?;
-    report_channel(transport).map(|ch| (transport, ch))
-}
-
 fn report_destination() -> Option<(ConnectionType, &'static ReportChannel)> {
-    if let Some(active) = active_report_channel() {
-        return Some(active);
-    }
-
-    #[cfg(feature = "_ble")]
-    if crate::state::current_ble_status().state == BleState::Sleeping {
-        return Some((ConnectionType::Ble, &BLE_REPORT_CHANNEL));
-    }
-
-    None
+    let transport = crate::state::current_connection_status().report_transport()?;
+    report_channel(transport).map(|ch| (transport, ch))
 }
 
 /// Reports generated while no transport is selected are normally dropped.
@@ -245,7 +229,7 @@ mod tests {
 /// task. A dropped report can lose or merge a stroke on the host; the next
 /// report still restates every held key because steno reports are absolute.
 pub(crate) fn try_send_hid_report(report: Report) {
-    if let Some((_, ch)) = active_report_channel() {
+    if let Some(ch) = crate::state::active_transport().and_then(report_channel) {
         let _ = ch.try_send(QueuedReport::new(report));
     }
 }

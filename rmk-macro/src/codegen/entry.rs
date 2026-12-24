@@ -147,7 +147,7 @@ pub(crate) fn rmk_entry_select(
     } else {
         (quote! {}, 0)
     };
-    let (transport_prelude, transport_tasks) = transport_setup(
+    let (transport_prelude, mut transport_tasks) = transport_setup(
         host,
         communication,
         split_peripheral_matrices,
@@ -155,6 +155,14 @@ pub(crate) fn rmk_entry_select(
         &dfu_interface,
         num_peripherals,
     );
+    if let Some(layers) = communication
+        .get_ble_config()
+        .and_then(|ble| ble.profile_layers)
+    {
+        transport_tasks.push(quote! {
+            ::rmk::processor::builtin::profile_layers::run(&keymap, &[#(#layers),*])
+        });
+    }
 
     let entry = match board {
         BoardConfig::Split(split_config) => {

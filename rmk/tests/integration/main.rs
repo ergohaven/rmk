@@ -16,6 +16,8 @@ mod simulator;
 
 #[cfg(feature = "_ble")]
 mod ble_profile;
+#[cfg(all(feature = "_ble", feature = "rynk", not(feature = "_no_usb")))]
+mod profile_layers;
 #[cfg(feature = "rynk")]
 mod rynk;
 #[cfg(feature = "universal_symbols")]
