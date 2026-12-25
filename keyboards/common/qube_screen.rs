@@ -471,12 +471,13 @@ struct QubeBacklight {
     pwm: SimplePwm<'static>,
 }
 
-pub struct DongleScreen<I>
+pub struct DongleScreen<'a, 'k, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
         + 'static,
 {
+    keymap: &'a rmk::keymap::KeyMap<'k>,
     lcd: LazyQubeLcd<I>,
     backlight: Option<QubeBacklight>,
     last_display_settings: [u8; 3],
@@ -492,7 +493,7 @@ where
     min_interval: Duration,
 }
 
-pub fn create_processor<I>(
+pub fn create_processor<'a, 'k, I>(
     spi: Peri<'static, SPI2>,
     sck: Peri<'static, P1_11>,
     mosi: Peri<'static, P1_10>,
@@ -502,7 +503,8 @@ pub fn create_processor<I>(
     bl: Peri<'static, P0_02>,
     pwm: Peri<'static, PWM0>,
     irq: I,
-) -> DongleScreen<I>
+    keymap: &'a rmk::keymap::KeyMap<'k>,
+) -> DongleScreen<'a, 'k, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
@@ -515,6 +517,7 @@ where
     let host_data = rmk::host_data::snapshot();
 
     DongleScreen {
+        keymap,
         lcd: LazyQubeLcd {
             state: LcdState::Pending(PendingPins {
                 spi,
@@ -544,7 +547,7 @@ where
     }
 }
 
-impl<I> DongleScreen<I>
+impl<I> DongleScreen<'_, '_, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
@@ -637,7 +640,7 @@ where
     }
 }
 
-impl<I> Runnable for DongleScreen<I>
+impl<I> Runnable for DongleScreen<'_, '_, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
@@ -652,28 +655,32 @@ where
     }
 }
 
-impl<I> DongleScreen<I>
+impl<I> DongleScreen<'_, '_, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
         + 'static,
 {
     async fn run_screen(&mut self) -> ! {
-        self.pending = true;
-        self.sync_host_data();
-        self.redraw().await;
-
-        let mut layer_sub = LayerChangeEvent::subscriber();
         let mut wpm_sub = WpmUpdateEvent::subscriber();
         let mut led_sub = LedIndicatorEvent::subscriber();
         let mut mod_sub = ModifierEvent::subscriber();
-        let mut key_sub = KeyboardEvent::subscriber();
         let mut sleep_sub = SleepStateEvent::subscriber();
         let mut bat_sub = BatteryStatusEvent::subscriber();
         let mut conn_sub = ConnectionStatusChangeEvent::subscriber();
         let mut peri_conn_sub = PeripheralConnectedEvent::subscriber();
         let mut peri_bat_sub = PeripheralBatteryEvent::subscriber();
         let mut central_sub = CentralConnectedEvent::subscriber();
+
+        // Loading a saved default layer emits no event. Subscribe before the first LCD await.
+        let mut layer_sub = LayerChangeEvent::subscriber();
+        self.ctx.layer = self.keymap.active_layer();
+        self.pending = true;
+        self.sync_host_data();
+        self.redraw().await;
+
+        // Key events use async publication. Avoid blocking input while the LCD initializes.
+        let mut key_sub = KeyboardEvent::subscriber();
 
         loop {
             // Wait for at least one event (or deferred redraw timer).
@@ -777,7 +784,7 @@ enum UiEv {
     SettingsChanged,
 }
 
-impl<I> DongleScreen<I>
+impl<I> DongleScreen<'_, '_, I>
 where
     I: interrupt::typelevel::Binding<<SPI2 as spim::Instance>::Interrupt, spim::InterruptHandler<SPI2>>
         + Copy
