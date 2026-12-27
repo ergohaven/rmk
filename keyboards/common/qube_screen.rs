@@ -6,7 +6,7 @@
 // Strategy: **stripe multipass**
 // - Logical size: 280×240 (full panel after Deg90)
 // - Physical FB: 280×48×2 ≈ 27 KiB (< EasyDMA MAXCNT 65535, RAM-safe)
-// - Each redraw: for each stripe → clip-draw full UI → SPI that stripe
+// - Each redraw: for each dirty stripe → clip-draw only overlapping widgets → SPI that stripe
 //
 // Pinout (`qube.overlay`):
 // SPI2 SCK=P1.11 MOSI=P1.10 · CS=P1.13 · DC=P0.28 · RST=P0.03 · BL=P0.02
@@ -30,7 +30,7 @@ use embedded_graphics::mono_font::MonoTextStyle;
 use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_8X13, FONT_9X15, FONT_10X20};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle};
+use embedded_graphics::primitives::Rectangle;
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
 use lcd_async::interface::SpiInterface;
@@ -40,9 +40,9 @@ use lcd_async::{Builder, Display as LcdDisplay};
 use rmk::core_traits::Runnable;
 use rmk::display::{DisplayRenderer, RenderContext};
 use rmk::event::{
-    BatteryStatusEvent, CentralConnectedEvent, ConnectionStatusChangeEvent, EventSubscriber, KeyboardEvent,
-    LayerChangeEvent, LedIndicatorEvent, ModifierEvent, PeripheralBatteryEvent, PeripheralConnectedEvent,
-    SleepStateEvent, SubscribableEvent, WpmUpdateEvent,
+    BatteryStatusEvent, CentralConnectedEvent, ConnectionStatusChangeEvent, EventSubscriber, LayerChangeEvent,
+    LedIndicatorEvent, ModifierEvent, PeripheralBatteryEvent, PeripheralConnectedEvent, SleepStateEvent,
+    SubscribableEvent,
 };
 use rmk_types::battery::BatteryStatus;
 use static_cell::StaticCell;
@@ -95,7 +95,12 @@ const POINTING_REDRAW_QUIET_PERIOD: Duration = Duration::from_millis(POLICY.poin
 // Modifier chips are interactive feedback. Render the complete band once,
 // then commit it in one asynchronous EasyDMA transfer so the screen never
 // exposes intermediate stripe renders and the executor remains available.
-const MODIFIER_REDRAW_MIN_INTERVAL: Duration = Duration::from_millis(16);
+const INTERACTIVE_REDRAW_MIN_INTERVAL: Duration = Duration::from_millis(12);
+const DIRTY_HEADER: u8 = 1 << 0;
+const DIRTY_LAYER: u8 = 1 << 1;
+const DIRTY_MODS: u8 = 1 << 2;
+const DIRTY_BATTERY: u8 = 1 << 3;
+const DIRTY_FULL: u8 = 1 << 4;
 
 fn background() -> Rgb565 {
     if display_snapshot()[1] == 0 {
@@ -179,6 +184,7 @@ type Di = SpiInterface<SpiDev, Output<'static>>;
 type Panel = LcdDisplay<Di, ST7789, Output<'static>>;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 enum DirtyRegion {
     Full,
     Range { y0: u16, y1: u16 },
@@ -189,15 +195,6 @@ impl DirtyRegion {
         Self::Range { y0, y1 }
     }
 
-    fn union(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Full, _) | (_, Self::Full) => Self::Full,
-            (Self::Range { y0: a0, y1: a1 }, Self::Range { y0: b0, y1: b1 }) => Self::Range {
-                y0: a0.min(b0),
-                y1: a1.max(b1),
-            },
-        }
-    }
 }
 
 // --- Stripe framebuffer (clip window into full screen) ----------------------
@@ -230,6 +227,14 @@ impl StripeLcd {
         }
     }
 
+    fn hits(&self, y: i32, h: u32) -> bool {
+        let y0 = y;
+        let y1 = y.saturating_add(h as i32);
+        let band0 = self.band_y as i32;
+        let band1 = band0 + self.band_h as i32;
+        y0 < band1 && y1 > band0
+    }
+
     fn put_pixel(&mut self, x: i32, y: i32, color: Rgb565) {
         let x = x + POLICY.x_offset;
         if x < 0 || y < 0 {
@@ -254,6 +259,39 @@ impl StripeLcd {
         let c = color.into_storage().to_be_bytes();
         self.buffer[off] = c[0];
         self.buffer[off + 1] = c[1];
+    }
+
+    fn fill_hline(&mut self, x0: i32, x1: i32, y: i32, color: Rgb565) {
+        if x1 <= x0 {
+            return;
+        }
+        let y = y as u32;
+        let by = self.band_y as u32;
+        if y < by || y >= by + self.band_h as u32 {
+            return;
+        }
+        let mut x0 = x0 + POLICY.x_offset;
+        let mut x1 = x1 + POLICY.x_offset;
+        if x1 <= 0 || x0 >= SCREEN_W as i32 {
+            return;
+        }
+        if x0 < 0 {
+            x0 = 0;
+        }
+        if x1 > SCREEN_W as i32 {
+            x1 = SCREEN_W as i32;
+        }
+        let ly = (y - by) as usize;
+        let c = color.into_storage().to_be_bytes();
+        let mut off = (ly * SCREEN_W + x0 as usize) * 2;
+        for _ in x0..x1 {
+            if off + 1 >= self.buffer.len() {
+                break;
+            }
+            self.buffer[off] = c[0];
+            self.buffer[off + 1] = c[1];
+            off += 2;
+        }
     }
 
     async fn flush_band(&mut self) {
@@ -309,9 +347,7 @@ impl DrawTarget for StripeLcd {
         let x1 = x0 + isect.size.width as i32;
         let y1 = y0 + isect.size.height as i32;
         for y in y0..y1 {
-            for x in x0..x1 {
-                self.put_pixel(x, y, color);
-            }
+            self.fill_hline(x0, x1, y, color);
         }
         Ok(())
     }
@@ -372,8 +408,8 @@ where
         }
     }
 
-    /// Redraw the requested vertical region via stripe multipass.
-    async fn present_dirty(&mut self, renderer: &mut QubeStatusRenderer, ctx: &RenderContext, dirty: DirtyRegion) {
+    /// Redraw only the dirty widget bands. Full refresh still stripes the panel.
+    async fn present_mask(&mut self, renderer: &mut QubeStatusRenderer, ctx: &RenderContext, dirty: u8) {
         // K04 captures its background once before initialization; classic reads
         // the latest target at each stripe, including after a stalled transfer.
         let colors = palette();
@@ -382,38 +418,59 @@ where
             return;
         };
 
-        let (y0, y1) = match dirty {
-            DirtyRegion::Full => (0, SCREEN_H as u16),
-            DirtyRegion::Range { y0, y1 } => (y0.min(SCREEN_H as u16), y1.min(SCREEN_H as u16)),
-        };
+        if dirty & DIRTY_FULL != 0 {
+            Self::present_range(lcd, renderer, ctx, 0, SCREEN_H as u16, DIRTY_FULL, colors).await;
+            return;
+        }
+        if dirty & DIRTY_HEADER != 0 {
+            Self::present_region(lcd, renderer, ctx, HEADER_DIRTY, DIRTY_HEADER, colors).await;
+        }
+        if dirty & DIRTY_LAYER != 0 {
+            Self::present_region(lcd, renderer, ctx, LAYER_DIRTY, DIRTY_LAYER, colors).await;
+        }
+        if dirty & DIRTY_MODS != 0 {
+            Self::present_region(lcd, renderer, ctx, MODIFIER_DIRTY, DIRTY_MODS, colors).await;
+        }
+        if dirty & DIRTY_BATTERY != 0 {
+            Self::present_region(lcd, renderer, ctx, BATTERY_DIRTY, DIRTY_BATTERY, colors).await;
+        }
+    }
 
+    async fn present_region(
+        lcd: &mut StripeLcd,
+        renderer: &mut QubeStatusRenderer,
+        ctx: &RenderContext,
+        dirty: DirtyRegion,
+        mask: u8,
+        colors: Palette,
+    ) {
+        let DirtyRegion::Range { y0, y1 } = dirty else {
+            return;
+        };
+        Self::present_range(lcd, renderer, ctx, y0, y1, mask, colors).await;
+    }
+
+    async fn present_range(
+        lcd: &mut StripeLcd,
+        renderer: &mut QubeStatusRenderer,
+        ctx: &RenderContext,
+        y0: u16,
+        y1: u16,
+        mask: u8,
+        colors: Palette,
+    ) {
+        let y0 = y0.min(SCREEN_H as u16);
+        let y1 = y1.min(SCREEN_H as u16);
         let mut y = y0;
         while y < y1 {
             let remaining = y1.saturating_sub(y);
             let h = remaining.min(STRIPE_H as u16);
             lcd.set_band(y, h);
             lcd.clear_stripe(if POLICY.unicode { colors.bg } else { background() });
-            // Re-run full UI; DrawTarget keeps only this stripe's pixels.
-            renderer.render(ctx, lcd);
+            renderer.render_masked(ctx, lcd, mask);
             lcd.flush_band().await;
             y = y.saturating_add(h);
         }
-    }
-
-    /// Render interactive modifier feedback once before touching the panel.
-    async fn present_modifiers(&mut self, renderer: &QubeStatusRenderer, ctx: &RenderContext) {
-        self.ensure_init().await;
-        let LcdState::Active(lcd) = &mut self.state else {
-            return;
-        };
-        let DirtyRegion::Range { y0, y1 } = MODIFIER_DIRTY else {
-            return;
-        };
-
-        lcd.set_band(y0, y1.saturating_sub(y0));
-        lcd.clear_stripe(background());
-        renderer.render_modifiers(ctx, lcd);
-        lcd.flush_band().await;
     }
 }
 
@@ -486,9 +543,11 @@ where
     last_layer_names_version: u8,
     last_render: Instant,
     last_modifier_render: Instant,
+    last_layer_render: Instant,
     pending: bool,
     modifier_pending: bool,
-    dirty: DirtyRegion,
+    layer_pending: bool,
+    dirty_mask: u8,
     min_interval: Duration,
 }
 
@@ -537,9 +596,11 @@ where
             .wrapping_add(rmk::application_layout::names_generation()),
         last_render: Instant::from_ticks(0),
         last_modifier_render: Instant::from_ticks(0),
+        last_layer_render: Instant::from_ticks(0),
         pending: true,
         modifier_pending: false,
-        dirty: DirtyRegion::Full,
+        layer_pending: false,
+        dirty_mask: DIRTY_FULL,
         min_interval: Duration::from_millis(80),
     }
 }
@@ -564,18 +625,29 @@ where
     }
 
     fn modifier_redraw_wait(&self) -> Duration {
-        MODIFIER_REDRAW_MIN_INTERVAL
+        INTERACTIVE_REDRAW_MIN_INTERVAL
             .checked_sub(self.last_modifier_render.elapsed())
             .unwrap_or(Duration::MIN)
     }
 
+    fn layer_redraw_wait(&self) -> Duration {
+        INTERACTIVE_REDRAW_MIN_INTERVAL
+            .checked_sub(self.last_layer_render.elapsed())
+            .unwrap_or(Duration::MIN)
+    }
+
     fn next_redraw_wait(&self) -> Option<Duration> {
-        match (self.pending, self.modifier_pending) {
-            (true, true) => Some(self.redraw_wait().min(self.modifier_redraw_wait())),
-            (true, false) => Some(self.redraw_wait()),
-            (false, true) => Some(self.modifier_redraw_wait()),
-            (false, false) => None,
+        let mut wait = None;
+        if self.pending {
+            wait = Some(self.redraw_wait());
         }
+        if self.modifier_pending {
+            wait = Some(wait.map_or(self.modifier_redraw_wait(), |current| current.min(self.modifier_redraw_wait())));
+        }
+        if self.layer_pending {
+            wait = Some(wait.map_or(self.layer_redraw_wait(), |current| current.min(self.layer_redraw_wait())));
+        }
+        wait
     }
 
     async fn redraw(&mut self) {
@@ -585,37 +657,76 @@ where
             self.pending = true;
             return;
         }
-        self.lcd.present_dirty(&mut self.renderer, &self.ctx, self.dirty).await;
+        let mask = if self.dirty_mask == 0 { DIRTY_FULL } else { self.dirty_mask };
+        self.lcd.present_mask(&mut self.renderer, &self.ctx, mask).await;
         self.ctx.key_press_latch = false;
         self.pending = false;
-        self.dirty = DirtyRegion::Full;
+        self.dirty_mask = 0;
+        if mask & (DIRTY_FULL | DIRTY_LAYER) != 0 {
+            self.layer_pending = false;
+        }
+        if mask & (DIRTY_FULL | DIRTY_MODS) != 0 {
+            self.modifier_pending = false;
+        }
         self.last_render = Instant::now();
+    }
+
+    async fn redraw_layer(&mut self) {
+        if self.layer_redraw_wait() != Duration::MIN {
+            return;
+        }
+        self.lcd.present_mask(&mut self.renderer, &self.ctx, DIRTY_LAYER).await;
+        self.layer_pending = false;
+        self.dirty_mask &= !DIRTY_LAYER;
+        if self.dirty_mask == 0 {
+            self.pending = false;
+        }
+        self.last_layer_render = Instant::now();
     }
 
     async fn redraw_modifiers(&mut self) {
         if self.modifier_redraw_wait() != Duration::MIN {
             return;
         }
-        self.lcd.present_modifiers(&self.renderer, &self.ctx).await;
+        self.lcd.present_mask(&mut self.renderer, &self.ctx, DIRTY_MODS).await;
         self.modifier_pending = false;
+        self.dirty_mask &= !DIRTY_MODS;
+        if self.dirty_mask == 0 {
+            self.pending = false;
+        }
         self.last_modifier_render = Instant::now();
     }
 
     fn request_redraw(&mut self) {
         self.pending = true;
-        self.dirty = DirtyRegion::Full;
+        self.dirty_mask = DIRTY_FULL;
+        self.layer_pending = false;
+        self.modifier_pending = false;
     }
 
-    fn request_redraw_region(&mut self, dirty: DirtyRegion) {
-        self.dirty = if self.pending { self.dirty.union(dirty) } else { dirty };
+    fn request_redraw_mask(&mut self, mask: u8) {
+        if self.dirty_mask & DIRTY_FULL != 0 {
+            self.pending = true;
+            return;
+        }
+        self.dirty_mask |= mask;
         self.pending = true;
+    }
+
+    fn request_layer_redraw(&mut self) {
+        self.layer_pending = true;
+        self.request_redraw_mask(DIRTY_LAYER);
+        self.pending = false;
+        if self.dirty_mask & !DIRTY_LAYER != 0 {
+            self.pending = true;
+        }
     }
 
     fn request_modifier_redraw(&mut self) {
         if POLICY.fast_modifiers {
             self.modifier_pending = true;
         } else {
-            self.request_redraw_region(MODIFIER_DIRTY);
+            self.request_redraw_mask(DIRTY_MODS);
         }
     }
 
@@ -624,7 +735,7 @@ where
         if host_data != self.last_host_data {
             self.last_host_data = host_data.clone();
             self.renderer.host_data = host_data;
-            self.request_redraw_region(HEADER_DIRTY);
+            self.request_redraw_mask(DIRTY_HEADER);
         }
     }
 
@@ -632,7 +743,7 @@ where
         let version = crate::layer_names::version().wrapping_add(rmk::application_layout::names_generation());
         if version != self.last_layer_names_version {
             self.last_layer_names_version = version;
-            self.request_redraw_region(LAYER_DIRTY);
+            self.request_layer_redraw();
         }
     }
 }
@@ -664,10 +775,8 @@ where
         self.redraw().await;
 
         let mut layer_sub = LayerChangeEvent::subscriber();
-        let mut wpm_sub = WpmUpdateEvent::subscriber();
         let mut led_sub = LedIndicatorEvent::subscriber();
         let mut mod_sub = ModifierEvent::subscriber();
-        let mut key_sub = KeyboardEvent::subscriber();
         let mut sleep_sub = SleepStateEvent::subscriber();
         let mut bat_sub = BatteryStatusEvent::subscriber();
         let mut conn_sub = ConnectionStatusChangeEvent::subscriber();
@@ -682,10 +791,8 @@ where
                     Timer::after(wait),
                     Self::next_any_or_host_tick(
                         &mut layer_sub,
-                        &mut wpm_sub,
                         &mut led_sub,
                         &mut mod_sub,
-                        &mut key_sub,
                         &mut sleep_sub,
                         &mut bat_sub,
                         &mut conn_sub,
@@ -704,10 +811,8 @@ where
             } else {
                 let ev = Self::next_any_or_host_tick(
                     &mut layer_sub,
-                    &mut wpm_sub,
                     &mut led_sub,
                     &mut mod_sub,
-                    &mut key_sub,
                     &mut sleep_sub,
                     &mut bat_sub,
                     &mut conn_sub,
@@ -726,10 +831,8 @@ where
                     Timer::after(Duration::from_millis(0)),
                     Self::next_any(
                         &mut layer_sub,
-                        &mut wpm_sub,
                         &mut led_sub,
                         &mut mod_sub,
-                        &mut key_sub,
                         &mut sleep_sub,
                         &mut bat_sub,
                         &mut conn_sub,
@@ -750,6 +853,9 @@ where
                 self.request_redraw();
             }
             self.last_display_settings = settings;
+            if self.layer_pending {
+                self.redraw_layer().await;
+            }
             if self.modifier_pending {
                 self.redraw_modifiers().await;
             }
@@ -763,10 +869,8 @@ where
 /// Unified UI event for the dongle screen loop.
 enum UiEv {
     Layer(LayerChangeEvent),
-    Wpm(WpmUpdateEvent),
     Led(LedIndicatorEvent),
     Mod(ModifierEvent),
-    Key(KeyboardEvent),
     Sleep(SleepStateEvent),
     Bat(BatteryStatusEvent),
     Conn(ConnectionStatusChangeEvent),
@@ -785,10 +889,8 @@ where
 {
     async fn next_any_or_host_tick(
         layer: &mut impl EventSubscriber<Event = LayerChangeEvent>,
-        wpm: &mut impl EventSubscriber<Event = WpmUpdateEvent>,
         led: &mut impl EventSubscriber<Event = LedIndicatorEvent>,
         mods: &mut impl EventSubscriber<Event = ModifierEvent>,
-        key: &mut impl EventSubscriber<Event = KeyboardEvent>,
         sleep: &mut impl EventSubscriber<Event = SleepStateEvent>,
         bat: &mut impl EventSubscriber<Event = BatteryStatusEvent>,
         conn: &mut impl EventSubscriber<Event = ConnectionStatusChangeEvent>,
@@ -801,9 +903,7 @@ where
                 Timer::after(Duration::from_millis(250)),
                 settings::wait_display_changed(),
             ),
-            Self::next_any(
-                layer, wpm, led, mods, key, sleep, bat, conn, peri_conn, peri_bat, central,
-            ),
+            Self::next_any(layer, led, mods, sleep, bat, conn, peri_conn, peri_bat, central),
         )
         .await
         {
@@ -815,10 +915,8 @@ where
 
     async fn next_any(
         layer: &mut impl EventSubscriber<Event = LayerChangeEvent>,
-        wpm: &mut impl EventSubscriber<Event = WpmUpdateEvent>,
         led: &mut impl EventSubscriber<Event = LedIndicatorEvent>,
         mods: &mut impl EventSubscriber<Event = ModifierEvent>,
-        key: &mut impl EventSubscriber<Event = KeyboardEvent>,
         sleep: &mut impl EventSubscriber<Event = SleepStateEvent>,
         bat: &mut impl EventSubscriber<Event = BatteryStatusEvent>,
         conn: &mut impl EventSubscriber<Event = ConnectionStatusChangeEvent>,
@@ -831,24 +929,22 @@ where
         use embassy_futures::select::{Either, Either3, select, select3};
 
         match select3(
-            select3(layer.next_event(), wpm.next_event(), led.next_event()),
-            select3(mods.next_event(), key.next_event(), sleep.next_event()),
+            select(layer.next_event(), led.next_event()),
+            select3(mods.next_event(), sleep.next_event(), bat.next_event()),
             select3(
-                select(bat.next_event(), conn.next_event()),
+                conn.next_event(),
                 select(peri_conn.next_event(), peri_bat.next_event()),
                 central.next_event(),
             ),
         )
         .await
         {
-            Either3::First(Either3::First(e)) => UiEv::Layer(e),
-            Either3::First(Either3::Second(e)) => UiEv::Wpm(e),
-            Either3::First(Either3::Third(e)) => UiEv::Led(e),
+            Either3::First(Either::First(e)) => UiEv::Layer(e),
+            Either3::First(Either::Second(e)) => UiEv::Led(e),
             Either3::Second(Either3::First(e)) => UiEv::Mod(e),
-            Either3::Second(Either3::Second(e)) => UiEv::Key(e),
-            Either3::Second(Either3::Third(e)) => UiEv::Sleep(e),
-            Either3::Third(Either3::First(Either::First(e))) => UiEv::Bat(e),
-            Either3::Third(Either3::First(Either::Second(e))) => UiEv::Conn(e),
+            Either3::Second(Either3::Second(e)) => UiEv::Sleep(e),
+            Either3::Second(Either3::Third(e)) => UiEv::Bat(e),
+            Either3::Third(Either3::First(e)) => UiEv::Conn(e),
             Either3::Third(Either3::Second(Either::First(e))) => UiEv::PeriConn(e),
             Either3::Third(Either3::Second(Either::Second(e))) => UiEv::PeriBat(e),
             Either3::Third(Either3::Third(e)) => UiEv::Central(e),
@@ -856,17 +952,11 @@ where
     }
 
     fn apply(&mut self, ev: UiEv) {
-        // Keyboard matrix floods KeyboardEvent; UI doesn't show individual
-        // keys — skip redraw for those so multipass can keep up with layer/mod.
         let mut need_redraw = true;
         match ev {
             UiEv::Layer(e) => {
                 self.ctx.layer = e.0;
-                self.request_redraw_region(LAYER_DIRTY);
-                need_redraw = false;
-            }
-            UiEv::Wpm(e) => {
-                self.ctx.wpm = e.0;
+                self.request_layer_redraw();
                 need_redraw = false;
             }
             UiEv::Led(e) => {
@@ -880,13 +970,6 @@ where
                 self.request_modifier_redraw();
                 need_redraw = false;
             }
-            UiEv::Key(e) => {
-                self.ctx.key_pressed = e.pressed;
-                if e.pressed {
-                    self.ctx.key_press_latch = true;
-                }
-                need_redraw = false;
-            }
             UiEv::Sleep(e) => {
                 self.ctx.sleeping = e.0;
                 if !POLICY.fast_modifiers {
@@ -898,7 +981,7 @@ where
             }
             UiEv::Bat(e) => {
                 self.ctx.battery = e;
-                self.request_redraw_region(BATTERY_DIRTY);
+                self.request_redraw_mask(DIRTY_BATTERY);
                 need_redraw = false;
             }
             UiEv::Conn(e) => self.ctx.ble_status = e.0.ble,
@@ -911,7 +994,7 @@ where
                 if let Some(slot) = self.ctx.peripheral_batteries.get_mut(e.id) {
                     *slot = e.state;
                 }
-                self.request_redraw_region(BATTERY_DIRTY);
+                self.request_redraw_mask(DIRTY_BATTERY);
                 need_redraw = false;
             }
             UiEv::Central(e) => self.ctx.central_connected = e.connected,
@@ -920,7 +1003,7 @@ where
                 self.sync_host_data();
                 self.sync_layer_names();
                 if self.renderer.media_needs_marquee() {
-                    self.request_redraw_region(HEADER_DIRTY);
+                    self.request_redraw_mask(DIRTY_HEADER);
                 }
                 need_redraw = false;
             }
@@ -1011,12 +1094,26 @@ impl QubeStatusRenderer {
     }
 }
 
-impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
-    fn render<D: DrawTarget<Color = Rgb565>>(&mut self, ctx: &RenderContext, display: &mut D) {
-        let colors = palette();
-        let _ = display.clear(colors.bg);
+impl QubeStatusRenderer {
+    fn render_masked(&mut self, ctx: &RenderContext, display: &mut StripeLcd, mask: u8) {
+        let draw_all = mask & DIRTY_FULL != 0;
+        if (draw_all || mask & DIRTY_HEADER != 0) && display.hits(14, 28) {
+            self.render_header(ctx, display);
+        }
+        if (draw_all || mask & DIRTY_LAYER != 0) && display.hits(52, 84) {
+            self.render_layer(ctx, display);
+        }
+        if (draw_all || mask & DIRTY_MODS != 0) && display.hits(146, 18) {
+            self.render_modifiers(ctx, display);
+        }
+        if (draw_all || mask & DIRTY_BATTERY != 0) && display.hits(176, 46) {
+            self.render_battery(ctx, display);
+        }
+    }
 
-        let layer_meta = MonoTextStyle::new(if large_text() { &FONT_8X13 } else { &FONT_6X10 }, colors.label);
+    fn render_header<D: DrawTarget<Color = Rgb565>>(&self, _ctx: &RenderContext, display: &mut D) {
+        let colors = palette();
+        let header_fallback = MonoTextStyle::new(&FONT_8X13, colors.accent);
         #[cfg(not(qube_k04_screen))]
         let header_media = MonoTextStyle::new(if large_text() { &FONT_8X13 } else { &FONT_6X10 }, colors.fg);
         #[cfg(qube_k04_screen)]
@@ -1025,8 +1122,28 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
         } else {
             U8g2TextStyle::new(fonts::u8g2_font_6x12_t_cyrillic, colors.fg)
         };
-        let header_fallback = MonoTextStyle::new(&FONT_8X13, colors.accent);
         let body = MonoTextStyle::new(if large_text() { &FONT_9X15 } else { &FONT_8X13 }, colors.fg);
+        let tr = TextStyleBuilder::new()
+            .alignment(Alignment::Right)
+            .baseline(Baseline::Top)
+            .build();
+
+        draw_panel(display, SAFE_X, 14, SAFE_W, 28, colors.panel, colors.border_dim);
+        draw_round_fill(display, SAFE_X + 11, 23, 3, 10, 2, colors.accent);
+        #[cfg(not(qube_k04_screen))]
+        draw_media_or_fallback(display, &self.host_data, header_media, header_fallback);
+        #[cfg(qube_k04_screen)]
+        draw_media_or_fallback(display, &self.host_data, &header_media, header_fallback);
+        if host_time_available(&self.host_data) {
+            let mut s: heapless::String<16> = heapless::String::new();
+            push_host_time(&mut s, self.host_data.hour, self.host_data.minute);
+            let _ = Text::with_text_style(&s, Point::new(SAFE_X + SAFE_W as i32 - 14, 21), body, tr).draw(display);
+        }
+    }
+
+    fn render_layer<D: DrawTarget<Color = Rgb565>>(&self, ctx: &RenderContext, display: &mut D) {
+        let colors = palette();
+        let layer_meta = MonoTextStyle::new(if large_text() { &FONT_8X13 } else { &FONT_6X10 }, colors.label);
         #[cfg(not(qube_k04_screen))]
         let title_shadow = MonoTextStyle::new(if large_text() { &FONT_10X20 } else { &FONT_9X15 }, colors.accent_dim);
         #[cfg(qube_k04_screen)]
@@ -1039,65 +1156,39 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
             .alignment(Alignment::Center)
             .baseline(Baseline::Top)
             .build();
-        let tr = TextStyleBuilder::new()
-            .alignment(Alignment::Right)
-            .baseline(Baseline::Top)
-            .build();
         let mc = TextStyleBuilder::new()
             .alignment(Alignment::Center)
             .baseline(Baseline::Middle)
             .build();
-        let left = ctx.peripherals_connected.first().copied().unwrap_or(false);
-        let right = ctx.peripherals_connected.get(1).copied().unwrap_or(false);
-        let lp = battery_reading(ctx.peripheral_batteries.first().map(|b| b.0));
-        let rp = battery_reading(ctx.peripheral_batteries.get(1).map(|b| b.0));
         let mut application_name = [0u8; 22];
         #[cfg(not(qube_k04_screen))]
         let mut custom_name = [0u8; crate::layer_names::LAYER_NAME_MAX];
         #[cfg(not(qube_k04_screen))]
         let name = {
-            let name = rmk::application_layout::copy_layer_name(ctx.layer, &mut application_name)
+            rmk::application_layout::copy_layer_name(ctx.layer, &mut application_name)
                 .and_then(|len| core::str::from_utf8(&application_name[..len]).ok())
                 .or_else(|| {
                     crate::layer_names::copy_layer_name(ctx.layer, &mut custom_name)
                         .and_then(|len| core::str::from_utf8(&custom_name[..len]).ok())
                 })
-                .unwrap_or_else(|| layer_name(ctx.layer));
-
-            name
+                .unwrap_or_else(|| layer_name(ctx.layer))
         };
         #[cfg(qube_k04_screen)]
         let mut layer_name_buf = crate::layer_names::LayerNameString::new();
         #[cfg(qube_k04_screen)]
         let name = {
             let application_len = rmk::application_layout::copy_layer_name(ctx.layer, &mut application_name);
-            let name = if let Some(len) = application_len {
+            if let Some(len) = application_len {
                 core::str::from_utf8(&application_name[..len]).unwrap_or("")
             } else if crate::layer_names::copy_layer_name(ctx.layer, &mut layer_name_buf) {
                 layer_name_buf.as_str()
             } else {
                 layer_name(ctx.layer)
-            };
-
-            name
+            }
         };
 
-        // Header.
-        draw_panel(display, SAFE_X, 14, SAFE_W, 28, colors.panel, colors.border_dim);
-        draw_round_fill(display, SAFE_X + 11, 23, 3, 10, 2, colors.accent);
-        let mut s: heapless::String<16> = heapless::String::new();
-        #[cfg(not(qube_k04_screen))]
-        draw_media_or_fallback(display, &self.host_data, header_media, header_fallback);
-        #[cfg(qube_k04_screen)]
-        draw_media_or_fallback(display, &self.host_data, &header_media, header_fallback);
-        if host_time_available(&self.host_data) {
-            push_host_time(&mut s, self.host_data.hour, self.host_data.minute);
-            let _ = Text::with_text_style(&s, Point::new(SAFE_X + SAFE_W as i32 - 14, 21), body, tr).draw(display);
-        }
-
-        // Layer panel.
         draw_panel(display, SAFE_X, 52, SAFE_W, 84, colors.panel_hi, colors.border_dim);
-        s.clear();
+        let mut s: heapless::String<16> = heapless::String::new();
         let _ = write!(&mut s, "LAYER {}", ctx.layer);
         let _ = Text::with_text_style(&s, Point::new(SCREEN_W as i32 / 2, 66), layer_meta, tc).draw(display);
         #[cfg(not(qube_k04_screen))]
@@ -1116,13 +1207,26 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
             let _ = Text::with_text_style(name, Point::new(SCREEN_W as i32 / 2, 100), &title, mc).draw(display);
         }
         draw_round_fill(display, 104, 125, 72, 2, 1, colors.accent_dim);
+    }
 
-        // Modifier chips.
-        self.render_modifiers(ctx, display);
-
-        // Battery cards.
+    fn render_battery<D: DrawTarget<Color = Rgb565>>(&self, ctx: &RenderContext, display: &mut D) {
+        let left = ctx.peripherals_connected.first().copied().unwrap_or(false);
+        let right = ctx.peripherals_connected.get(1).copied().unwrap_or(false);
+        let lp = battery_reading(ctx.peripheral_batteries.first().map(|b| b.0));
+        let rp = battery_reading(ctx.peripheral_batteries.get(1).map(|b| b.0));
         draw_bat(display, SAFE_X, 176, 116, lp, left, "LEFT");
         draw_bat(display, 146, 176, 116, rp, right, "RIGHT");
+    }
+}
+
+impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
+    fn render<D: DrawTarget<Color = Rgb565>>(&mut self, ctx: &RenderContext, display: &mut D) {
+        let colors = palette();
+        let _ = display.clear(colors.bg);
+        self.render_header(ctx, display);
+        self.render_layer(ctx, display);
+        self.render_modifiers(ctx, display);
+        self.render_battery(ctx, display);
     }
 }
 
@@ -1153,6 +1257,89 @@ impl<D: DrawTarget<Color = Rgb565>> DrawTarget for DoubleSize<'_, D> {
     }
 }
 
+fn isqrt(n: u32) -> u32 {
+    if n <= 1 {
+        return n;
+    }
+    let mut x = n;
+    let mut y = x.div_ceil(2);
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    x
+}
+
+fn corner_inset(radius: u32, row: u32, height: u32) -> u32 {
+    if radius == 0 || height == 0 {
+        return 0;
+    }
+    let radius = radius.min(height / 2);
+    let dy = if row < radius {
+        radius - row
+    } else if row >= height - radius {
+        row + 1 - (height - radius)
+    } else {
+        return 0;
+    };
+    let rr = radius.saturating_mul(radius);
+    let dy2 = dy.saturating_mul(dy);
+    if dy2 >= rr {
+        radius
+    } else {
+        radius - isqrt(rr - dy2)
+    }
+}
+
+fn draw_rounded_rect<D: DrawTarget<Color = Rgb565>>(
+    display: &mut D,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    radius: u32,
+    fill: Option<Rgb565>,
+    stroke: Option<Rgb565>,
+) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let radius = radius.min(w / 2).min(h / 2);
+    for row in 0..h {
+        let inset = corner_inset(radius, row, h);
+        let x0 = x + inset as i32;
+        let x1 = x + w as i32 - inset as i32;
+        if x1 <= x0 {
+            continue;
+        }
+        let yy = y + row as i32;
+        if let Some(stroke) = stroke {
+            let _ = display.fill_solid(
+                &Rectangle::new(Point::new(x0, yy), Size::new((x1 - x0) as u32, 1)),
+                stroke,
+            );
+            if let Some(fill) = fill {
+                if row > 0 && row + 1 < h && x1 - x0 > 2 {
+                    let inner_inset = corner_inset(radius.saturating_sub(1), row.saturating_sub(1), h.saturating_sub(2));
+                    let ix0 = x + 1 + inner_inset as i32;
+                    let ix1 = x + w as i32 - 1 - inner_inset as i32;
+                    if ix1 > ix0 {
+                        let _ = display.fill_solid(
+                            &Rectangle::new(Point::new(ix0, yy), Size::new((ix1 - ix0) as u32, 1)),
+                            fill,
+                        );
+                    }
+                }
+            }
+        } else if let Some(fill) = fill {
+            let _ = display.fill_solid(
+                &Rectangle::new(Point::new(x0, yy), Size::new((x1 - x0) as u32, 1)),
+                fill,
+            );
+        }
+    }
+}
+
 fn draw_panel<D: DrawTarget<Color = Rgb565>>(
     display: &mut D,
     x: i32,
@@ -1162,15 +1349,7 @@ fn draw_panel<D: DrawTarget<Color = Rgb565>>(
     fill: Rgb565,
     stroke: Rgb565,
 ) {
-    let rect = Rectangle::new(Point::new(x, y), Size::new(w, h));
-    let style = PrimitiveStyleBuilder::new()
-        .fill_color(fill)
-        .stroke_color(stroke)
-        .stroke_width(1)
-        .build();
-    let _ = RoundedRectangle::with_equal_corners(rect, Size::new(PANEL_RADIUS, PANEL_RADIUS))
-        .into_styled(style)
-        .draw(display);
+    draw_rounded_rect(display, x, y, w, h, PANEL_RADIUS, Some(fill), Some(stroke));
 }
 
 fn draw_round_fill<D: DrawTarget<Color = Rgb565>>(
@@ -1182,10 +1361,7 @@ fn draw_round_fill<D: DrawTarget<Color = Rgb565>>(
     radius: u32,
     fill: Rgb565,
 ) {
-    let rect = Rectangle::new(Point::new(x, y), Size::new(w, h));
-    let _ = RoundedRectangle::with_equal_corners(rect, Size::new(radius, radius))
-        .into_styled(PrimitiveStyle::with_fill(fill))
-        .draw(display);
+    draw_rounded_rect(display, x, y, w, h, radius, Some(fill), None);
 }
 
 fn draw_chip<D: DrawTarget<Color = Rgb565>>(display: &mut D, x: i32, y: i32, w: u32, label: &str, active: bool) {
@@ -1197,15 +1373,16 @@ fn draw_chip<D: DrawTarget<Color = Rgb565>>(display: &mut D, x: i32, y: i32, w: 
         MonoTextStyle::new(font, colors.dim)
     };
     if active {
-        let rect = Rectangle::new(Point::new(x, y), Size::new(w, 16));
-        let style = PrimitiveStyleBuilder::new()
-            .fill_color(colors.accent_dim)
-            .stroke_color(colors.accent)
-            .stroke_width(1)
-            .build();
-        let _ = RoundedRectangle::with_equal_corners(rect, Size::new(CHIP_RADIUS, CHIP_RADIUS))
-            .into_styled(style)
-            .draw(display);
+        draw_rounded_rect(
+            display,
+            x,
+            y,
+            w,
+            16,
+            CHIP_RADIUS,
+            Some(colors.accent_dim),
+            Some(colors.accent),
+        );
     }
     let tc = TextStyleBuilder::new()
         .alignment(Alignment::Center)
@@ -1285,16 +1462,16 @@ fn draw_bat<D: DrawTarget<Color = Rgb565>>(
     let by = y + 30;
     let bw = w - 28;
     let bh = 8u32;
-    let bar = RoundedRectangle::with_equal_corners(
-        Rectangle::new(Point::new(bx, by), Size::new(bw as u32, bh)),
-        Size::new(BAR_RADIUS, BAR_RADIUS),
+    draw_rounded_rect(
+        display,
+        bx,
+        by,
+        bw as u32,
+        bh,
+        BAR_RADIUS,
+        Some(colors.bar_bg),
+        Some(colors.border),
     );
-    let bar_style = PrimitiveStyleBuilder::new()
-        .fill_color(colors.bar_bg)
-        .stroke_color(colors.border)
-        .stroke_width(1)
-        .build();
-    let _ = bar.into_styled(bar_style).draw(display);
     draw_round_fill(display, bx + bw + 2, by + 2, 4, 3, 2, colors.border_dim);
     if let Some(pct) = fill_pct {
         if pct > 0 {
