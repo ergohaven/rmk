@@ -18,6 +18,7 @@ mod encoder_device_settings;
 #[allow(dead_code)]
 #[path = "../../common/layer_names.rs"]
 mod layer_names;
+mod media_label;
 mod qube_display;
 mod qube_settings;
 #[cfg(velvet_pointing)]
