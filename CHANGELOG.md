@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.5
+
+App-specific layouts on compatible RMK/Rynk keyboards and better pointing controls for Velvet and K:04.
+
+### What's new
+- **App-specific layouts on RMK/Rynk.** Key and encoder assignments follow the active app without replacing the saved Default layout. Keep Entropy running on the connected computer.
+- **Velvet WE and Velvet Qube.** Pressing `Text Mode` again exits locked mode even when keypresses also turn off the automatic layer.
+- **K:04 Series.** Set touchpad power saving independently for each half. Switching between the automatic mouse layer and momentary layers is more reliable, and Text Scroll preserves held modifiers.
+- Qube models share a clearer set of display settings. Factory layers on affected Qube models have been corrected.
+- RMK removes the one-word, dual-role, store, and restore EN/RU helper actions. Universal Symbols and ordinary language controls remain available. QMK is unaffected.
+
+### Before updating
+Export your current layout to a `.entlayout` file and update Entropy. Flash the matching images for both halves, plus the dongle if you use Qube. If your layout uses one of the removed EN/RU helper actions, reassign it after updating. Phenom and SM62 are not included in this RMK download set.
+
+Thanks to @AlexBSoD, @D19ital and @IgorArkhipov.
+
+[Full changelog](https://github.com/ergohaven/rmk/compare/v0.4...v0.5)
+
 ## v0.4
 
 More language and remapping actions, clearer pointing controls and everyday typing fixes.
