@@ -40,9 +40,9 @@ use lcd_async::{Builder, Display as LcdDisplay};
 use rmk::core_traits::Runnable;
 use rmk::display::{DisplayRenderer, RenderContext};
 use rmk::event::{
-    BatteryStatusEvent, CentralConnectedEvent, ConnectionStatusChangeEvent, EventSubscriber, LayerChangeEvent,
-    LedIndicatorEvent, ModifierEvent, PeripheralBatteryEvent, PeripheralConnectedEvent, SleepStateEvent,
-    SubscribableEvent,
+    BatteryStatusEvent, CentralConnectedEvent, ConnectionStatusChangeEvent, EventSubscriber, KeyboardEvent,
+    LayerChangeEvent, LedIndicatorEvent, ModifierEvent, PeripheralBatteryEvent, PeripheralConnectedEvent,
+    SleepStateEvent, SubscribableEvent,
 };
 use rmk_types::battery::BatteryStatus;
 use static_cell::StaticCell;
@@ -547,6 +547,10 @@ where
     pending: bool,
     modifier_pending: bool,
     layer_pending: bool,
+    layer_waits_for_pointing: bool,
+    layer_cause_open: bool,
+    keys_held: u8,
+    key_event_seen: bool,
     dirty_mask: u8,
     min_interval: Duration,
 }
@@ -600,6 +604,10 @@ where
         pending: true,
         modifier_pending: false,
         layer_pending: false,
+        layer_waits_for_pointing: false,
+        layer_cause_open: false,
+        keys_held: 0,
+        key_event_seen: false,
         dirty_mask: DIRTY_FULL,
         min_interval: Duration::from_millis(80),
     }
@@ -631,9 +639,35 @@ where
     }
 
     fn layer_redraw_wait(&self) -> Duration {
-        INTERACTIVE_REDRAW_MIN_INTERVAL
+        let interval = INTERACTIVE_REDRAW_MIN_INTERVAL
             .checked_sub(self.last_layer_render.elapsed())
-            .unwrap_or(Duration::MIN)
+            .unwrap_or(Duration::MIN);
+        if self.layer_waits_for_pointing {
+            let pointing_wait =
+                rmk::split::ble::central::pointing_quiet_period_remaining(POINTING_REDRAW_QUIET_PERIOD);
+            if pointing_wait > interval {
+                return pointing_wait;
+            }
+        }
+        interval
+    }
+
+    fn layer_change_is_key_driven(&self) -> bool {
+        self.keys_held > 0 || self.key_event_seen
+    }
+
+    fn classify_layer_redraw(&mut self) {
+        if self.layer_pending && (self.layer_cause_open || self.layer_change_is_key_driven()) {
+            let pointing_wait =
+                rmk::split::ble::central::pointing_quiet_period_remaining(POINTING_REDRAW_QUIET_PERIOD);
+            self.layer_waits_for_pointing = !self.layer_change_is_key_driven() && pointing_wait > Duration::MIN;
+            self.layer_cause_open = false;
+        }
+        if !self.layer_pending {
+            self.layer_waits_for_pointing = false;
+            self.layer_cause_open = false;
+        }
+        self.key_event_seen = false;
     }
 
     fn next_redraw_wait(&self) -> Option<Duration> {
@@ -664,6 +698,7 @@ where
         self.dirty_mask = 0;
         if mask & (DIRTY_FULL | DIRTY_LAYER) != 0 {
             self.layer_pending = false;
+            self.layer_waits_for_pointing = false;
         }
         if mask & (DIRTY_FULL | DIRTY_MODS) != 0 {
             self.modifier_pending = false;
@@ -672,11 +707,17 @@ where
     }
 
     async fn redraw_layer(&mut self) {
+        if self.layer_waits_for_pointing
+            && rmk::split::ble::central::pointing_quiet_period_remaining(POINTING_REDRAW_QUIET_PERIOD) > Duration::MIN
+        {
+            return;
+        }
         if self.layer_redraw_wait() != Duration::MIN {
             return;
         }
         self.lcd.present_mask(&mut self.renderer, &self.ctx, DIRTY_LAYER).await;
         self.layer_pending = false;
+        self.layer_waits_for_pointing = false;
         self.dirty_mask &= !DIRTY_LAYER;
         if self.dirty_mask == 0 {
             self.pending = false;
@@ -701,6 +742,8 @@ where
         self.pending = true;
         self.dirty_mask = DIRTY_FULL;
         self.layer_pending = false;
+        self.layer_waits_for_pointing = false;
+        self.layer_cause_open = false;
         self.modifier_pending = false;
     }
 
@@ -715,6 +758,7 @@ where
 
     fn request_layer_redraw(&mut self) {
         self.layer_pending = true;
+        self.layer_cause_open = true;
         self.request_redraw_mask(DIRTY_LAYER);
         self.pending = false;
         if self.dirty_mask & !DIRTY_LAYER != 0 {
@@ -775,6 +819,7 @@ where
         self.redraw().await;
 
         let mut layer_sub = LayerChangeEvent::subscriber();
+        let mut key_sub = KeyboardEvent::subscriber();
         let mut led_sub = LedIndicatorEvent::subscriber();
         let mut mod_sub = ModifierEvent::subscriber();
         let mut sleep_sub = SleepStateEvent::subscriber();
@@ -791,6 +836,7 @@ where
                     Timer::after(wait),
                     Self::next_any_or_host_tick(
                         &mut layer_sub,
+                        &mut key_sub,
                         &mut led_sub,
                         &mut mod_sub,
                         &mut sleep_sub,
@@ -811,6 +857,7 @@ where
             } else {
                 let ev = Self::next_any_or_host_tick(
                     &mut layer_sub,
+                    &mut key_sub,
                     &mut led_sub,
                     &mut mod_sub,
                     &mut sleep_sub,
@@ -831,6 +878,7 @@ where
                     Timer::after(Duration::from_millis(0)),
                     Self::next_any(
                         &mut layer_sub,
+                        &mut key_sub,
                         &mut led_sub,
                         &mut mod_sub,
                         &mut sleep_sub,
@@ -853,6 +901,7 @@ where
                 self.request_redraw();
             }
             self.last_display_settings = settings;
+            self.classify_layer_redraw();
             if self.layer_pending {
                 self.redraw_layer().await;
             }
@@ -869,6 +918,7 @@ where
 /// Unified UI event for the dongle screen loop.
 enum UiEv {
     Layer(LayerChangeEvent),
+    Key(KeyboardEvent),
     Led(LedIndicatorEvent),
     Mod(ModifierEvent),
     Sleep(SleepStateEvent),
@@ -889,6 +939,7 @@ where
 {
     async fn next_any_or_host_tick(
         layer: &mut impl EventSubscriber<Event = LayerChangeEvent>,
+        key: &mut impl EventSubscriber<Event = KeyboardEvent>,
         led: &mut impl EventSubscriber<Event = LedIndicatorEvent>,
         mods: &mut impl EventSubscriber<Event = ModifierEvent>,
         sleep: &mut impl EventSubscriber<Event = SleepStateEvent>,
@@ -903,7 +954,7 @@ where
                 Timer::after(Duration::from_millis(250)),
                 settings::wait_display_changed(),
             ),
-            Self::next_any(layer, led, mods, sleep, bat, conn, peri_conn, peri_bat, central),
+            Self::next_any(layer, key, led, mods, sleep, bat, conn, peri_conn, peri_bat, central),
         )
         .await
         {
@@ -915,6 +966,7 @@ where
 
     async fn next_any(
         layer: &mut impl EventSubscriber<Event = LayerChangeEvent>,
+        key: &mut impl EventSubscriber<Event = KeyboardEvent>,
         led: &mut impl EventSubscriber<Event = LedIndicatorEvent>,
         mods: &mut impl EventSubscriber<Event = ModifierEvent>,
         sleep: &mut impl EventSubscriber<Event = SleepStateEvent>,
@@ -929,7 +981,7 @@ where
         use embassy_futures::select::{Either, Either3, select, select3};
 
         match select3(
-            select(layer.next_event(), led.next_event()),
+            select3(layer.next_event(), key.next_event(), led.next_event()),
             select3(mods.next_event(), sleep.next_event(), bat.next_event()),
             select3(
                 conn.next_event(),
@@ -939,8 +991,9 @@ where
         )
         .await
         {
-            Either3::First(Either::First(e)) => UiEv::Layer(e),
-            Either3::First(Either::Second(e)) => UiEv::Led(e),
+            Either3::First(Either3::First(e)) => UiEv::Layer(e),
+            Either3::First(Either3::Second(e)) => UiEv::Key(e),
+            Either3::First(Either3::Third(e)) => UiEv::Led(e),
             Either3::Second(Either3::First(e)) => UiEv::Mod(e),
             Either3::Second(Either3::Second(e)) => UiEv::Sleep(e),
             Either3::Second(Either3::Third(e)) => UiEv::Bat(e),
@@ -957,6 +1010,21 @@ where
             UiEv::Layer(e) => {
                 self.ctx.layer = e.0;
                 self.request_layer_redraw();
+                need_redraw = false;
+            }
+            UiEv::Key(e) => {
+                // A key event marks the following layer change as key-driven.
+                // Pointer motion can also change the layer, and that redraw
+                // still waits for the pointing quiet period.
+                self.key_event_seen = true;
+                if e.pressed {
+                    self.keys_held = self.keys_held.saturating_add(1);
+                    self.ctx.key_pressed = true;
+                    self.ctx.key_press_latch = true;
+                } else {
+                    self.keys_held = self.keys_held.saturating_sub(1);
+                    self.ctx.key_pressed = self.keys_held > 0;
+                }
                 need_redraw = false;
             }
             UiEv::Led(e) => {
