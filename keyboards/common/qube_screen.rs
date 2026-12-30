@@ -46,9 +46,9 @@ use rmk::event::{
 };
 use rmk_types::battery::BatteryStatus;
 use static_cell::StaticCell;
-use u8g2_fonts::{U8g2TextStyle, fonts};
+use u8g2_fonts::{FontRenderer, U8g2TextStyle, fonts, types::VerticalPosition};
 
-use crate::media_label::{MEDIA_VISIBLE_CHARS, marquee, media_label};
+use crate::media_label::{MEDIA_VISIBLE_CHARS, marquee, media_label, visible_media_char};
 
 // --- Panel geometry ---------------------------------------------------------
 
@@ -108,6 +108,18 @@ fn media_visible_chars() -> usize {
     } else {
         MEDIA_VISIBLE_CHARS
     }
+}
+
+/// The header font skips glyphs it does not contain. Draw `?` for those
+/// characters so an unsupported title stays visible.
+fn media_glyph_supported(ch: char) -> bool {
+    let font = if large_text() {
+        FontRenderer::new::<fonts::u8g2_font_8x13_t_cyrillic>()
+    } else {
+        FontRenderer::new::<fonts::u8g2_font_6x12_t_cyrillic>()
+    };
+    font.get_rendered_dimensions(ch, Point::zero(), VerticalPosition::Top)
+        .is_ok()
 }
 #[derive(Clone, Copy)]
 struct Palette {
@@ -1317,7 +1329,7 @@ fn draw_media_or_fallback<D: DrawTarget<Color = Rgb565>>(
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
     let mut media: heapless::String<MEDIA_LABEL_LEN> = heapless::String::new();
     for ch in media_label(&host_data.media_artist, &host_data.media_title) {
-        let _ = media.push(ch);
+        let _ = media.push(visible_media_char(ch, media_glyph_supported(ch)));
     }
 
     if media.is_empty() {

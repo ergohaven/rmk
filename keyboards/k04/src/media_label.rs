@@ -8,6 +8,11 @@ pub(crate) const MEDIA_VISIBLE_CHARS: usize = 26;
 /// Blank characters between the end of a scrolling label and its restart.
 const MEDIA_GAP_CHARS: usize = 3;
 
+/// Keep a character the header font can draw. Anything else stays visible as `?`.
+pub(crate) fn visible_media_char(ch: char, supported: bool) -> char {
+    if supported { ch } else { '?' }
+}
+
 /// "Artist - Title", or whichever of the two is there, without control
 /// characters.
 pub(crate) fn media_label<'a>(artist: &'a str, title: &'a str) -> impl Iterator<Item = char> + 'a {
@@ -64,6 +69,13 @@ mod tests {
     #[test]
     fn control_characters_are_dropped() {
         assert_eq!(label("A\tB", "C\u{7}D"), "AB - CD");
+    }
+
+    #[test]
+    fn an_unsupported_character_stays_visible_as_a_question_mark() {
+        assert_eq!(visible_media_char('Ж', true), 'Ж');
+        assert_eq!(visible_media_char('A', true), 'A');
+        assert_eq!(visible_media_char('🎵', false), '?');
     }
 
     #[test]
