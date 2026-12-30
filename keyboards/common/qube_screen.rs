@@ -46,6 +46,9 @@ use rmk::event::{
 };
 use rmk_types::battery::BatteryStatus;
 use static_cell::StaticCell;
+use u8g2_fonts::{FontRenderer, U8g2TextStyle, fonts, types::VerticalPosition};
+
+use crate::media_label::{MEDIA_VISIBLE_CHARS, marquee, media_label, visible_media_char};
 
 // --- Panel geometry ---------------------------------------------------------
 
@@ -64,16 +67,7 @@ const STRIPE_BYTES: usize = SCREEN_W * STRIPE_H * 2;
 const BACKLIGHT_ACTIVE_HIGH: bool = true;
 const SAFE_X: i32 = 18;
 const SAFE_W: u32 = SCREEN_W as u32 - (SAFE_X as u32 * 2);
-#[cfg(not(qube_k04_screen))]
-const MEDIA_VISIBLE_CHARS: usize = 26;
-#[cfg(qube_k04_screen)]
-use u8g2_fonts::{U8g2TextStyle, fonts};
-
-#[cfg(qube_k04_screen)]
-use crate::media_label::{MEDIA_VISIBLE_CHARS, marquee, media_label};
-#[cfg(qube_k04_screen)]
 const MEDIA_VISIBLE_LEN: usize = MEDIA_VISIBLE_CHARS * 4;
-const MEDIA_GAP_CHARS: usize = 3;
 const LARGE_MEDIA_VISIBLE_CHARS: usize = 19;
 // The longest artist and title with the separator between them.
 const MEDIA_LABEL_LEN: usize = 2 * rmk::host_data::HOST_TEXT_LEN + 3;
@@ -114,6 +108,18 @@ fn media_visible_chars() -> usize {
     } else {
         MEDIA_VISIBLE_CHARS
     }
+}
+
+/// The header font skips glyphs it does not contain. Draw `?` for those
+/// characters so an unsupported title stays visible.
+fn media_glyph_supported(ch: char) -> bool {
+    let font = if large_text() {
+        FontRenderer::new::<fonts::u8g2_font_8x13_t_cyrillic>()
+    } else {
+        FontRenderer::new::<fonts::u8g2_font_6x12_t_cyrillic>()
+    };
+    font.get_rendered_dimensions(ch, Point::zero(), VerticalPosition::Top)
+        .is_ok()
 }
 #[derive(Clone, Copy)]
 struct Palette {
@@ -963,13 +969,6 @@ pub struct QubeStatusRenderer {
 }
 
 impl QubeStatusRenderer {
-    #[cfg(not(qube_k04_screen))]
-    fn media_needs_marquee(&self) -> bool {
-        let mut media: heapless::String<MEDIA_LABEL_LEN> = heapless::String::new();
-        push_media_label(&mut media, &self.host_data);
-        media.len() > media_visible_chars()
-    }
-    #[cfg(qube_k04_screen)]
     fn media_needs_marquee(&self) -> bool {
         media_label(&self.host_data.media_artist, &self.host_data.media_title).count() > media_visible_chars()
     }
@@ -1017,9 +1016,6 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
         let _ = display.clear(colors.bg);
 
         let layer_meta = MonoTextStyle::new(if large_text() { &FONT_8X13 } else { &FONT_6X10 }, colors.label);
-        #[cfg(not(qube_k04_screen))]
-        let header_media = MonoTextStyle::new(if large_text() { &FONT_8X13 } else { &FONT_6X10 }, colors.fg);
-        #[cfg(qube_k04_screen)]
         let header_media = if large_text() {
             U8g2TextStyle::new(fonts::u8g2_font_8x13_t_cyrillic, colors.fg)
         } else {
@@ -1086,9 +1082,6 @@ impl DisplayRenderer<Rgb565> for QubeStatusRenderer {
         draw_panel(display, SAFE_X, 14, SAFE_W, 28, colors.panel, colors.border_dim);
         draw_round_fill(display, SAFE_X + 11, 23, 3, 10, 2, colors.accent);
         let mut s: heapless::String<16> = heapless::String::new();
-        #[cfg(not(qube_k04_screen))]
-        draw_media_or_fallback(display, &self.host_data, header_media, header_fallback);
-        #[cfg(qube_k04_screen)]
         draw_media_or_fallback(display, &self.host_data, &header_media, header_fallback);
         if host_time_available(&self.host_data) {
             push_host_time(&mut s, self.host_data.hour, self.host_data.minute);
@@ -1327,68 +1320,6 @@ fn push_host_time(buffer: &mut heapless::String<16>, hour: Option<u8>, minute: O
     }
 }
 
-#[cfg(not(qube_k04_screen))]
-fn draw_media_or_fallback<D: DrawTarget<Color = Rgb565>>(
-    display: &mut D,
-    host_data: &rmk::host_data::HostData,
-    media_style: MonoTextStyle<'_, Rgb565>,
-    fallback_style: MonoTextStyle<'_, Rgb565>,
-) {
-    let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
-    let mut media: heapless::String<MEDIA_LABEL_LEN> = heapless::String::new();
-    push_media_label(&mut media, host_data);
-
-    if media.is_empty() {
-        if !host_time_available(host_data) {
-            let _ = Text::with_text_style("QUBE", Point::new(SAFE_X + 22, 21), fallback_style, top).draw(display);
-        }
-        return;
-    }
-
-    let mut visible: heapless::String<32> = heapless::String::new();
-    if media.len() <= media_visible_chars() {
-        let _ = visible.push_str(&media);
-    } else {
-        let elapsed = Instant::now().duration_since(Instant::from_ticks(0)).as_millis() as usize;
-        let offset = (elapsed / 300) % (media.len() + MEDIA_GAP_CHARS);
-        push_marquee_slice(&mut visible, &media, offset);
-    }
-
-    let _ = Text::with_text_style(&visible, Point::new(SAFE_X + 22, 22), media_style, top).draw(display);
-}
-
-fn push_media_label(buffer: &mut heapless::String<MEDIA_LABEL_LEN>, host_data: &rmk::host_data::HostData) {
-    if !host_data.media_artist.is_empty() {
-        push_ascii_text(buffer, &host_data.media_artist);
-    }
-    if !host_data.media_title.is_empty() {
-        if !buffer.is_empty() {
-            let _ = buffer.push_str(" - ");
-        }
-        push_ascii_text(buffer, &host_data.media_title);
-    }
-}
-
-fn push_ascii_text<const N: usize>(buffer: &mut heapless::String<N>, value: &str) {
-    for ch in value.chars() {
-        let ch = if ch.is_ascii_graphic() || ch == ' ' { ch } else { '?' };
-        if buffer.push(ch).is_err() {
-            break;
-        }
-    }
-}
-
-fn push_marquee_slice(buffer: &mut heapless::String<32>, text: &str, offset: usize) {
-    let bytes = text.as_bytes();
-    let cycle_len = bytes.len() + MEDIA_GAP_CHARS;
-    for i in 0..media_visible_chars() {
-        let idx = (offset + i) % cycle_len;
-        let ch = if idx < bytes.len() { bytes[idx] as char } else { ' ' };
-        let _ = buffer.push(ch);
-    }
-}
-
-#[cfg(qube_k04_screen)]
 fn draw_media_or_fallback<D: DrawTarget<Color = Rgb565>>(
     display: &mut D,
     host_data: &rmk::host_data::HostData,
@@ -1398,7 +1329,7 @@ fn draw_media_or_fallback<D: DrawTarget<Color = Rgb565>>(
     let top = TextStyleBuilder::new().baseline(Baseline::Top).build();
     let mut media: heapless::String<MEDIA_LABEL_LEN> = heapless::String::new();
     for ch in media_label(&host_data.media_artist, &host_data.media_title) {
-        let _ = media.push(ch);
+        let _ = media.push(visible_media_char(ch, media_glyph_supported(ch)));
     }
 
     if media.is_empty() {

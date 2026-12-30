@@ -21,6 +21,7 @@ qube = [
     "dep:embedded-hal-bus",
     "dep:embedded-graphics",
     "dep:rmk-types",
+    "dep:u8g2-fonts",
 ]
 
 [dependencies]
@@ -42,6 +43,7 @@ embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
 embedded-graphics = { version = "0.8", optional = true }
 lcd-async = { version = "0.1", optional = true }
 rmk-types = { path = "../../rmk-types", optional = true }
+u8g2-fonts = { version = "0.5.2", features = ["embedded_graphics_textstyle"], optional = true }
 heapless = "0.9"
 embassy-futures = "0.1"
 nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "a0eafe07808e496fe9937add099bb4eec1a8ee17", features = [
