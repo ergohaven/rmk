@@ -48,6 +48,24 @@ use rynk as host_usb;
 use vial as host_usb;
 
 pub(crate) static USB_REMOTE_WAKEUP: Signal<RawMutex, ()> = Signal::new();
+
+/// Ask the device task to wake the host if `report` carries input. Releases and
+/// LED-only reports must not wake it.
+fn request_remote_wakeup(report: &Report) {
+    let has_input = match report {
+        // `leds` is the lock state, so a release can carry it too.
+        Report::KeyboardReport(r) => r.modifier != 0 || r.keycodes != [0; 6],
+        Report::MouseReport(r) => *r != Default::default(),
+        Report::MediaKeyboardReport(r) => r.usage_id != 0,
+        Report::SystemControlReport(r) => r.usage_id != 0,
+        #[cfg(feature = "steno")]
+        Report::StenoReport(r) => r.keys != [0; 8],
+    };
+    if has_input {
+        USB_REMOTE_WAKEUP.signal(());
+    }
+}
+
 static USB_STATE_CHANGED: Signal<RawMutex, ()> = Signal::new();
 #[cfg(feature = "split")]
 static USB_CONFIGURED: Signal<RawMutex, ()> = Signal::new();
@@ -74,13 +92,13 @@ fn set_usb_state_and_notify(state: UsbState) {
 /// starts while USBD is in low-power mode. Do not hold a report while waiting
 /// for resume: the bounded report queues would eventually back-pressure the
 /// whole input pipeline. A report received during suspend only requests remote
-/// wakeup and is then dropped; a later input is delivered after the host has
-/// resumed.
-fn usb_report_write_ready() -> bool {
+/// wakeup when it carries input and is then dropped; a later input is delivered
+/// after the host has resumed.
+fn usb_report_write_ready(report: &Report) -> bool {
     match current_usb_state() {
         UsbState::Configured => true,
         UsbState::Suspended => {
-            USB_REMOTE_WAKEUP.signal(());
+            request_remote_wakeup(report);
             false
         }
         UsbState::Disabled | UsbState::Enabled => false,
@@ -95,19 +113,19 @@ fn usb_report_write_ready() -> bool {
 /// dropping the future releases the writer before its bounded input queue can
 /// back-pressure the keyboard task. The state signal is polled first, making
 /// a simultaneous suspend win over starting another endpoint transaction.
-async fn write_while_usb_configured<F: Future>(write: F) -> Option<F::Output> {
+async fn write_while_usb_configured<F: Future>(report: &Report, write: F) -> Option<F::Output> {
     // Discard a transition already handled by the previous iteration, then
     // read the authoritative state. If a new transition races this reset, the
     // state check observes it; if it happens afterwards, the select does.
     USB_STATE_CHANGED.reset();
-    if !usb_report_write_ready() {
+    if !usb_report_write_ready(report) {
         return None;
     }
 
     match select(USB_STATE_CHANGED.wait(), write).await {
         Either::First(()) => {
             if current_usb_state() == UsbState::Suspended {
-                USB_REMOTE_WAKEUP.signal(());
+                request_remote_wakeup(report);
             }
             None
         }
@@ -164,17 +182,17 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 }
             };
 
-            // A report pending while the bus is suspended only requests remote
-            // wakeup and is dropped; see `write_while_usb_configured`.
-            match write_while_usb_configured(self.write_report(&report)).await {
+            // An input report pending while the bus is suspended only requests
+            // remote wakeup and is dropped; see `write_while_usb_configured`.
+            match write_while_usb_configured(&report, self.write_report(&report)).await {
                 // Belt-and-braces for OTG peripherals where Disabled is the
-                // correct suspend indicator: signal wakeup, give the host a
-                // moment, then retry the same report once.
+                // correct suspend indicator: signal wakeup for input, give the
+                // host a moment, then retry the same report once.
                 Some(Err(HidError::UsbEndpointError(EndpointError::Disabled))) => {
                     error!("Failed to send report: endpoint disabled");
-                    USB_REMOTE_WAKEUP.signal(());
+                    request_remote_wakeup(&report);
                     embassy_time::Timer::after_millis(500).await;
-                    if let Some(Err(e)) = write_while_usb_configured(self.write_report(&report)).await {
+                    if let Some(Err(e)) = write_while_usb_configured(&report, self.write_report(&report)).await {
                         error!("Failed to send report after wakeup: {:?}", e);
                     }
                 }
@@ -559,14 +577,10 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
         let usb_device_task = async {
             loop {
                 device.run_until_suspend().await;
+                // Input from before this suspend must not wake the host from it.
+                USB_REMOTE_WAKEUP.reset();
                 match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
-                    Either::First(_) => {
-                        // The host resumed before the queued request won the
-                        // select. That request belongs to the writer which is
-                        // now unblocked, so it must not wake the next suspend.
-                        USB_REMOTE_WAKEUP.reset();
-                        continue;
-                    }
+                    Either::First(_) => continue,
                     Either::Second(_) => {
                         info!("USB remote wakeup requested");
                         // Whether this succeeds or not, loop back to the
@@ -859,11 +873,14 @@ mod tests {
     use embassy_usb::Handler;
     use embassy_usb::class::hid::RequestHandler;
     use rmk_types::connection::UsbState;
+    use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
     use super::{
-        HidProtocolMode, OutResponse, USB_REMOTE_WAKEUP, USB_STATE_CHANGED, UsbDeviceHandler, UsbRequestHandler,
-        set_usb_state_and_notify, usb_report_write_ready, write_while_usb_configured,
+        HidProtocolMode, KeyboardReport, OutResponse, Report, USB_REMOTE_WAKEUP, USB_STATE_CHANGED, UsbDeviceHandler,
+        UsbRequestHandler, request_remote_wakeup, set_usb_state_and_notify, usb_report_write_ready,
+        write_while_usb_configured,
     };
+    use crate::hid::MouseReport;
     use crate::state::{current_usb_state, set_usb_state};
     use crate::test_support::test_block_on as block_on;
 
@@ -891,31 +908,78 @@ mod tests {
         USB_STATE_CHANGED.reset();
     }
 
+    fn input_report() -> Report {
+        Report::KeyboardReport(KeyboardReport {
+            keycodes: [4, 0, 0, 0, 0, 0],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn only_input_requests_a_remote_wakeup() {
+        let keyboard = |modifier, leds| {
+            Report::KeyboardReport(KeyboardReport {
+                modifier,
+                leds,
+                ..Default::default()
+            })
+        };
+        let mouse = |x| {
+            Report::MouseReport(MouseReport {
+                x,
+                ..Default::default()
+            })
+        };
+        let media = |usage_id| Report::MediaKeyboardReport(MediaKeyboardReport { usage_id });
+        let system = |usage_id| Report::SystemControlReport(SystemControlReport { usage_id });
+
+        for (report, wakes) in [
+            (keyboard(0, 2), false),
+            (keyboard(2, 0), true),
+            (mouse(0), false),
+            (mouse(1), true),
+            (media(0), false),
+            (media(1), true),
+            (system(0), false),
+            (system(1), true),
+        ] {
+            USB_REMOTE_WAKEUP.reset();
+            request_remote_wakeup(&report);
+            assert_eq!(USB_REMOTE_WAKEUP.signaled(), wakes, "{report:?}");
+        }
+    }
+
     #[test]
     fn configured_endpoint_is_immediately_write_ready() {
         reset_usb_signals();
         set_usb_state(UsbState::Configured);
 
-        assert!(usb_report_write_ready());
+        assert!(usb_report_write_ready(&input_report()));
         assert!(!USB_REMOTE_WAKEUP.signaled());
     }
 
     #[test]
-    fn suspended_endpoint_requests_wakeup_and_drops_report() {
+    fn suspended_endpoint_requests_wakeup_only_for_input_and_drops_report() {
         reset_usb_signals();
         set_usb_state(UsbState::Suspended);
 
-        assert!(!usb_report_write_ready());
+        assert!(!usb_report_write_ready(&input_report()));
         assert!(USB_REMOTE_WAKEUP.signaled());
+
+        USB_REMOTE_WAKEUP.reset();
+        let release = Report::KeyboardReport(KeyboardReport::default());
+        assert!(!usb_report_write_ready(&release));
+        assert!(!USB_REMOTE_WAKEUP.signaled());
     }
 
     #[test]
     fn inactive_endpoint_drops_report_without_requesting_wakeup() {
+        let release = Report::KeyboardReport(KeyboardReport::default());
         for state in [UsbState::Disabled, UsbState::Enabled] {
             reset_usb_signals();
             set_usb_state(state);
 
-            assert!(!usb_report_write_ready());
+            assert!(!usb_report_write_ready(&release));
             assert!(!USB_REMOTE_WAKEUP.signaled());
         }
     }
@@ -925,7 +989,8 @@ mod tests {
         reset_usb_signals();
         set_usb_state(UsbState::Configured);
 
-        assert_eq!(block_on(write_while_usb_configured(async { 42 })), Some(42));
+        let report = input_report();
+        assert_eq!(block_on(write_while_usb_configured(&report, async { 42 })), Some(42));
         assert!(!USB_REMOTE_WAKEUP.signaled());
     }
 
@@ -934,7 +999,8 @@ mod tests {
         reset_usb_signals();
         set_usb_state(UsbState::Configured);
 
-        let (write_result, ()) = block_on(join(write_while_usb_configured(pending::<()>()), async {
+        let report = input_report();
+        let (write_result, ()) = block_on(join(write_while_usb_configured(&report, pending::<()>()), async {
             Timer::after_millis(1).await;
             set_usb_state_and_notify(UsbState::Suspended);
         }));
