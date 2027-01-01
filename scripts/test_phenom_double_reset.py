@@ -28,10 +28,12 @@ def check_wiring():
     assert hook.index("::embassy_rp::init(") < hook.index("crate::double_reset::check();")
     assert "let mut p =" in hook
     assert "mod double_reset;" in firmware
-    for role in ("central", "peripheral"):
-        binary = (FIRMWARE.parent / f"{role}.rs").read_text()
-        assert 'include!("firmware.rs");' in binary
-        assert "phenom!(" in binary
+    central = (FIRMWARE.parent / "central.rs").read_text()
+    assert 'include!("firmware.rs");' in central
+    assert "phenom!(runtime_hand = true)" in central
+    assert not (FIRMWARE.parent / "peripheral.rs").exists(), (
+        "universal UF2 must use one binary for both physical halves"
+    )
     # The hook executes before USB, role election or the RMK watchdog starts.
     generated = (ROOT / "rmk-macro/src/codegen/orchestrator.rs").read_text()
     main = generated[generated.index("#main_function_sig {"):]

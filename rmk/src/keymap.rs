@@ -822,10 +822,10 @@ impl<'a> KeyMap<'a> {
     // Remember external deactivation even if manual code re-enables the layer
     // before the pointing subscriber gets its next scheduler turn.
     fn invalidate_inactive_pointing_layer(&self) {
-        if let Some((layer, false)) = self.pointing_auto_layer_handoff.get() {
-            if !self.is_layer_active(layer) {
-                self.pointing_auto_layer_handoff.set(Some((layer, true)));
-            }
+        if let Some((layer, false)) = self.pointing_auto_layer_handoff.get()
+            && !self.is_layer_active(layer)
+        {
+            self.pointing_auto_layer_handoff.set(Some((layer, true)));
         }
     }
 
