@@ -85,6 +85,15 @@ impl ConnectionStatus {
             (false, false) => None,
         }
     }
+
+    /// Where to queue a keyboard report, including the key that wakes a sleeping BLE host.
+    /// A ready USB connection still takes priority over a sleeping host.
+    pub fn report_transport(&self) -> Option<ConnectionType> {
+        match self.decide_active() {
+            None if self.ble.state == BleState::Sleeping => Some(ConnectionType::Ble),
+            active => active,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -353,6 +353,31 @@ impl SimKeyboard {
     /// Play the queued timeline, then assert the keyboard ended clean.
     pub async fn run(&mut self) {
         reset();
+        self.drive().await;
+    }
+
+    #[cfg(all(feature = "_ble", feature = "rynk", not(feature = "_no_usb")))]
+    pub async fn run_with_profile_layers(
+        &mut self,
+        initial: rmk::event::ConnectionStatus,
+        layers: &[u8; rmk_types::constants::NUM_BLE_PROFILE],
+    ) {
+        reset();
+        rmk::test_support::seed_connection_status(initial);
+        let processor = rmk::processor::builtin::profile_layers::run(self.keymap, layers);
+        select(processor, self.drive()).await;
+    }
+
+    #[cfg(all(feature = "_ble", feature = "rynk", not(feature = "_no_usb")))]
+    pub fn connection(&mut self, status: rmk::event::ConnectionStatus) -> &mut Self {
+        self.publish(async move {
+            rmk::test_support::seed_connection_status(status);
+            rmk::event::publish_event(rmk::event::ConnectionStatusChangeEvent(status));
+        })
+        .delay(1)
+    }
+
+    async fn drive(&mut self) {
         let steps = core::mem::take(&mut self.steps);
         let keyboard = &mut self.keyboard;
         let storage = self.storage.as_mut();
@@ -428,6 +453,13 @@ impl SimKeyboard {
 /// the host end of the link the caller's session runs on.
 async fn run_steps(steps: Vec<SimStep>, to_device: &Link, from_device: &Link) {
     let sender = KeyboardEvent::publisher_async().expect("free publisher slot for the scenario driver");
+    let report_channel = || {
+        #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
+        if rmk::state::current_connection_status().report_transport() == Some(rmk::event::ConnectionType::Ble) {
+            return &rmk::channel::BLE_REPORT_CHANNEL;
+        }
+        &REPORT_CHANNEL
+    };
     let mut pressed_inputs = Vec::<KeyboardEventSource>::new();
     // Codegen queues one step per `expect` entry, in order, so the nth
     // expectation played is the scenario's `expect[n]`.
@@ -461,7 +493,7 @@ async fn run_steps(steps: Vec<SimStep>, to_device: &Link, from_device: &Link) {
                     "{at}: no HID report within {TIMEOUT_SECS}s, expected {}",
                     summary(&expected)
                 );
-                let actual = with_timeout(REPORT_CHANNEL.receive(), &waiting).await.into_report();
+                let actual = with_timeout(report_channel().receive(), &waiting).await.into_report();
                 if !same_report(&expected, &actual) {
                     panic!(
                         "{at}: HID report mismatch\n  expected {}\n    actual {}",
@@ -473,7 +505,7 @@ async fn run_steps(steps: Vec<SimStep>, to_device: &Link, from_device: &Link) {
             SimStep::ExpectNoReport(duration) => {
                 let at = format!("expect[{expects}]");
                 expects += 1;
-                if let Either::Second(report) = select(Timer::after(duration), REPORT_CHANNEL.receive()).await {
+                if let Either::Second(report) = select(Timer::after(duration), report_channel().receive()).await {
                     panic!("{at}: unexpected HID report {}", summary(report.report()));
                 }
             }
@@ -565,12 +597,19 @@ async fn run_steps(steps: Vec<SimStep>, to_device: &Link, from_device: &Link) {
     // The queue becomes empty when the keyboard receives the final event; allow
     // that in-flight processing to finish before checking state.
     Timer::after(Duration::from_millis(1)).await;
-    if let Ok(report) = REPORT_CHANNEL.try_receive() {
-        panic!(
-            "unexpected trailing HID report after the final step: {} — add it to `expect`",
-            summary(report.report())
-        );
-    }
+    // The timeline can switch transports after queuing a report.
+    let check_trailing = |transport: &str, report: Option<rmk::channel::QueuedReport>| {
+        if let Some(report) = report {
+            panic!(
+                "unexpected trailing HID report on {transport} after the final step: {} — add it to `expect`",
+                summary(report.report())
+            );
+        }
+    };
+    #[cfg(not(feature = "_no_usb"))]
+    check_trailing("USB", rmk::channel::USB_REPORT_CHANNEL.try_receive().ok());
+    #[cfg(feature = "_ble")]
+    check_trailing("BLE", rmk::channel::BLE_REPORT_CHANNEL.try_receive().ok());
     let mut trailing = [0; LINK_BYTES];
     if let Ok(n) = from_device.try_read(&mut trailing) {
         panic!("unexpected {n} trailing host reply byte(s): {}", hex(&trailing[..n]));
@@ -688,6 +727,27 @@ mod self_check {
             let mut keyboard = SimKeyboard::builder([[[k!(A)]]]).build().await;
 
             keyboard.press(0, 0).run().await;
+        });
+    }
+
+    #[cfg(all(feature = "_ble", feature = "rynk", not(feature = "_no_usb")))]
+    #[test]
+    #[should_panic(expected = "unexpected trailing HID report on BLE")]
+    fn unasserted_ble_report_is_rejected_after_switching_to_usb() {
+        test_block_on(async {
+            let mut keyboard = SimKeyboard::builder([[[k!(A)]]]).build().await;
+            let mut ble = rmk::event::ConnectionStatus::new();
+            ble.ble.state = rmk_types::ble::BleState::Connected;
+            let mut usb = rmk::event::ConnectionStatus::new();
+            usb.usb = rmk_types::connection::UsbState::Configured;
+            // Checking only the final USB output used to miss queued BLE reports.
+            keyboard
+                .connection(ble)
+                .tap(0, 0, 10)
+                .delay(1)
+                .connection(usb)
+                .run()
+                .await;
         });
     }
 

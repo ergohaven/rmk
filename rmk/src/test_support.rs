@@ -24,7 +24,13 @@ pub fn set_ble_state(state: rmk_types::ble::BleState) {
 
 #[cfg(any(not(feature = "_no_usb"), feature = "_ble"))]
 pub fn reset_connection_status() {
-    crate::state::CONNECTION_STATUS.lock(|c| c.set(rmk_types::connection::ConnectionStatus::default()));
+    seed_connection_status(rmk_types::connection::ConnectionStatus::default());
+}
+
+/// Set the snapshot a processor will find at startup, without publishing an event.
+#[cfg(any(not(feature = "_no_usb"), feature = "_ble"))]
+pub fn seed_connection_status(status: rmk_types::connection::ConnectionStatus) {
+    crate::state::CONNECTION_STATUS.lock(|c| c.set(status));
 }
 
 #[cfg(feature = "storage")]

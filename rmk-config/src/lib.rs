@@ -790,6 +790,8 @@ pub struct ExternalFlashTomlConfig {
 #[serde(deny_unknown_fields)]
 pub struct BleConfig {
     pub enabled: bool,
+    /// Optional overlay layer for each BLE host profile, in slot order.
+    pub profile_layers: Option<Vec<u8>>,
     pub default_tx_power: Option<i8>,
     pub use_2m_phy: Option<bool>,
     pub passkey_entry: Option<bool>,

@@ -8,4 +8,6 @@ pub mod dfu_led;
 #[cfg(feature = "_ble")]
 pub mod ergohaven;
 pub mod led_indicator;
+#[cfg(feature = "_ble")]
+pub mod profile_layers;
 pub mod wpm;
