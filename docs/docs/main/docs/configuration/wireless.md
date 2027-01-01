@@ -61,6 +61,10 @@ The list length must match `ble_profiles_num` under `[rmk]`. Each layer number m
 the number of keymap layers. Profiles can share a layer. For five profiles with
 independent layers, use `profile_layers = [1, 2, 3, 4, 5]`.
 
+If you use Tri-Layer, keep its `adjust` layer out of `profile_layers`. Tri-Layer
+turns that layer off whenever either `upper` or `lower` is inactive. A value of
+`0` still means no overlay.
+
 ::: warning Keep momentary layers separate
 Reserve the nonzero layers in `profile_layers` for profile switching. For example,
 with `profile_layers = [1, 0, 0]`, assign Fn to `MO(2)` if layer 2 is available.

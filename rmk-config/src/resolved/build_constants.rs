@@ -216,10 +216,16 @@ impl crate::KeyboardTomlConfig {
                     rmk.ble_profiles_num
                 ));
             }
+            let tri_layer = self.behavior.as_ref().and_then(|behavior| behavior.tri_layer.as_ref());
             for (slot, &layer) in layers.iter().enumerate() {
                 if usize::from(layer) >= keymap_layers {
                     return Err(format!(
                         "keyboard.toml: [ble].profile_layers[{slot}] = {layer} must be below the layer count ({keymap_layers})"
+                    ));
+                }
+                if layer != 0 && tri_layer.is_some_and(|tri| tri.adjust == layer) {
+                    return Err(format!(
+                        "keyboard.toml: [ble].profile_layers[{slot}] = {layer} conflicts with [behavior.tri_layer].adjust. Choose a different layer or use 0 for no overlay."
                     ));
                 }
             }
@@ -435,7 +441,7 @@ mod tests {
         SplitBoardConfig, SplitConfig,
     };
 
-    fn profile_config(setting: &str) -> KeyboardTomlConfig {
+    fn profile_config(slots: usize, setting: &str) -> KeyboardTomlConfig {
         toml::from_str(&format!(
             r#"
             [layout]
@@ -444,7 +450,7 @@ mod tests {
             [keymap]
             layers = 4
             [rmk]
-            ble_profiles_num = 2
+            ble_profiles_num = {slots}
             [ble]
             enabled = true
             {setting}
@@ -456,7 +462,7 @@ mod tests {
     #[test]
     fn ble_profile_layers_only_reserve_a_subscriber_when_configured() {
         let subscribers = |setting: &str| {
-            let keyboard = profile_config(setting);
+            let keyboard = profile_config(2, setting);
             let constants = keyboard.build_constants(&["_ble"]).unwrap();
             constants
                 .events
@@ -471,15 +477,50 @@ mod tests {
     #[test]
     fn ble_profile_layers_must_cover_exactly_the_configured_slots() {
         for setting in ["profile_layers = [2]", "profile_layers = [1, 2, 3]"] {
-            let result = profile_config(setting).build_constants(&["_ble"]);
+            let result = profile_config(2, setting).build_constants(&["_ble"]);
             assert!(matches!(result, Err(message) if message.contains("ble_profiles_num")));
         }
     }
 
     #[test]
     fn ble_profile_layers_reject_a_layer_past_the_keymap() {
-        let result = profile_config("profile_layers = [1, 4]").build_constants(&["_ble"]);
+        let result = profile_config(2, "profile_layers = [1, 4]").build_constants(&["_ble"]);
         assert!(matches!(result, Err(message) if message.contains("profile_layers[1]") && message.contains('4')));
+    }
+
+    #[test]
+    fn ble_profile_layers_reject_the_tri_layer_adjust_layer() {
+        let keyboard = profile_config(
+            3,
+            r#"
+            profile_layers = [3, 0, 0]
+            [behavior.tri_layer]
+            upper = 1
+            lower = 2
+            adjust = 3
+            "#,
+        );
+        let message = keyboard
+            .build_constants(&["_ble"])
+            .err()
+            .expect("conflicting layer accepted");
+        assert!(message.contains("profile_layers[0] = 3"), "{message}");
+        assert!(message.contains("[behavior.tri_layer].adjust"), "{message}");
+    }
+
+    #[test]
+    fn ble_profile_layers_allow_tri_layer_inputs_and_zero_for_no_overlay() {
+        let keyboard = profile_config(
+            3,
+            r#"
+            profile_layers = [1, 2, 0]
+            [behavior.tri_layer]
+            upper = 1
+            lower = 2
+            adjust = 0
+            "#,
+        );
+        keyboard.build_constants(&["_ble"]).unwrap();
     }
 
     #[test]
