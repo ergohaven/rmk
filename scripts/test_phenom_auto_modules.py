@@ -49,8 +49,9 @@ fn assert_runtime_selection(left: u8, right: u8) {
 #[test]
 fn defaults_editor_categories_legacy_storage_and_auto_round_trip() {
     reset_module_settings();
-    let base_color = if cfg!(feature="auto_modules") { 1 } else { 0 };
-    assert_eq!(module_layer_color_index(0), base_color, "factory base layer: Phenom white, K04 off");
+    // Universal Phenom and K:04 both reserve palette entry 0 for the base layer.
+    let base_color = 0;
+    assert_eq!(module_layer_color_index(0), base_color, "factory base layer: black");
     assert_eq!(runtime::base_color(), base_color, "local fallback agrees before settings arrive");
     for color in [0, 1, 19] {
         module_set_layer_color_index(0, color);

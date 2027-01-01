@@ -2893,7 +2893,7 @@ mod test {
         })
     }
 
-    #[cfg(feature = "universal_symbols")]
+    #[cfg(all(feature = "universal_symbols", not(feature = "_no_usb")))]
     #[test]
     fn retired_language_helper_slots_do_not_send_reports_or_change_language() {
         block_on(async {

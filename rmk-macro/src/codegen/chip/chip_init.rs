@@ -11,11 +11,7 @@ use crate::codegen::override_helper::{Overwritten, find_overwritten};
 ///
 /// If `peripheral_id` is `None`, it means that the chip initialization is for the central.
 /// Otherwise, the `peripheral_id` is the index of the peripheral.
-pub(crate) fn expand_chip_init(
-    hardware: &Hardware,
-    peripheral_id: Option<usize>,
-    item_mod: &ItemMod,
-) -> TokenStream2 {
+pub(crate) fn expand_chip_init(hardware: &Hardware, peripheral_id: Option<usize>, item_mod: &ItemMod) -> TokenStream2 {
     // If there is a function with `#[Overwritten(usb)]`, override the chip initialization
     if let Some((_, items)) = &item_mod.content {
         items
@@ -69,9 +65,7 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 let reg0_enabled = chip_cfg.dcdc_reg0.unwrap_or(true);
                 let reg1_enabled = chip_cfg.dcdc_reg1.unwrap_or(true);
                 let (reg0_voltage, reg0_voltage_str) = match chip_cfg.dcdc_reg0_voltage {
-                    Some(DcdcReg0Voltage::V1_8) => {
-                        (quote! { ::embassy_nrf::config::Reg0Voltage::_1V8 }, "1V8")
-                    }
+                    Some(DcdcReg0Voltage::V1_8) => (quote! { ::embassy_nrf::config::Reg0Voltage::_1V8 }, "1V8"),
                     _ => (quote! { ::embassy_nrf::config::Reg0Voltage::_3V3 }, "3V3"),
                 };
                 quote! {
@@ -110,20 +104,14 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
             };
             // The controller applies both to connections created after this point,
             // so they run before the stack starts.
-            let ble_config = communication
-                .get_ble_config()
-                .filter(|_| peripheral_id.is_none());
+            let ble_config = communication.get_ble_config().filter(|_| peripheral_id.is_none());
             let central_scheduling: Vec<TokenStream2> = [
                 (
-                    ble_config
-                        .as_ref()
-                        .and_then(|ble| ble.central_event_length_us),
+                    ble_config.as_ref().and_then(|ble| ble.central_event_length_us),
                     quote! { NordicEventLengthSet },
                 ),
                 (
-                    ble_config
-                        .as_ref()
-                        .and_then(|ble| ble.central_acl_event_spacing_us),
+                    ble_config.as_ref().and_then(|ble| ble.central_acl_event_spacing_us),
                     quote! { NordicCentralAclEventSpacingSet },
                 ),
             ]
@@ -180,11 +168,13 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 },
                 _ => quote! {},
             };
+            let icache_init = nrf52_icache_init(chip);
             quote! {
                 use embassy_nrf::interrupt::InterruptExt;
                 let mut config = ::embassy_nrf::config::Config::default();
                 #dcdc_config
                 let p = ::embassy_nrf::init(config);
+                #icache_init
                 #ble_init
             }
         }
@@ -299,9 +289,13 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
         ChipSeries::Stm32 => initialization_tokens.extend(quote! {
             let mut p = ::embassy_stm32::init(config);
         }),
-        ChipSeries::Nrf52 => initialization_tokens.extend(quote! {
-            let mut p = ::embassy_nrf::init(config);
-        }),
+        ChipSeries::Nrf52 => {
+            let icache_init = nrf52_icache_init(chip);
+            initialization_tokens.extend(quote! {
+                let mut p = ::embassy_nrf::init(config);
+                #icache_init
+            });
+        }
         ChipSeries::Rp2040 => initialization_tokens.extend(quote! {
             let mut p = ::embassy_rp::init(config);
         }),
@@ -311,6 +305,21 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
     }
 
     initialization_tokens
+}
+
+/// Enable the flash instruction cache on the nRF52 chips that have one.
+///
+/// The cache is off after reset. Without it, code running from flash waits on flash reads and
+/// execution time depends on code placement (e.g. a 2-instruction delay loop takes 3 or 7 cycles
+/// per iteration on nRF52840). Zephyr enables it by default (`CONFIG_NRF_ENABLE_ICACHE`).
+fn nrf52_icache_init(chip: &ChipModel) -> TokenStream2 {
+    if matches!(chip.chip.as_str(), "nrf52840" | "nrf52833" | "nrf52832") {
+        quote! {
+            ::embassy_nrf::pac::NVMC.icachecnf().write(|w| w.set_cacheen(true));
+        }
+    } else {
+        quote! {}
+    }
 }
 
 fn get_ble_addr(hardware: &Hardware, peripheral_id: Option<usize>) -> TokenStream2 {
@@ -371,11 +380,8 @@ mod tests {
         for chip in ["esp32s3", "esp32s31"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("../examples/use_config/{chip}_ble/keyboard.toml"));
-            let mut hardware = KeyboardTomlConfig::new_from_toml_path(&path)
-                .hardware()
-                .unwrap();
-            hardware.communication =
-                super::CommunicationConfig::Usb(hardware.communication.get_usb_info().unwrap());
+            let mut hardware = KeyboardTomlConfig::new_from_toml_path(&path).hardware().unwrap();
+            hardware.communication = super::CommunicationConfig::Usb(hardware.communication.get_usb_info().unwrap());
             let generated = chip_init_default(&hardware, None).to_string();
             assert!(generated.contains("esp_hal :: init"));
             assert!(generated.contains("esp_rtos :: start"));
@@ -401,9 +407,7 @@ mod tests {
     fn esp_ble_init_preserves_controller_and_battery_adc_ownership() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../examples/use_config/esp32_ble_split/keyboard.toml");
-        let mut hardware = KeyboardTomlConfig::new_from_toml_path(&path)
-            .hardware()
-            .unwrap();
+        let mut hardware = KeyboardTomlConfig::new_from_toml_path(&path).hardware().unwrap();
         for side in [None, Some(0)] {
             let generated = chip_init_default(&hardware, side).to_string();
             assert!(generated.contains("BleConnector :: new"));
@@ -433,8 +437,7 @@ mod tests {
 
     /// The chip init generated for `peripheral_id` of an nRF52833 keyboard with extra TOML `sections`.
     fn nrf52833_chip_init_with(name: &str, sections: &str, peripheral_id: Option<usize>) -> String {
-        let path =
-            std::env::temp_dir().join(format!("rmk-macro-{name}-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("rmk-macro-{name}-{}.toml", std::process::id()));
         let toml = format!(
             r#"
 [keyboard]
@@ -463,13 +466,11 @@ cols = 1
     #[test]
     fn nrf52833_writes_the_configured_reg0_voltage() {
         let tokens = nrf52833_chip_init("reg0-3v3", r#"dcdc_reg0_voltage = "3V3""#);
-        let expected =
-            quote! { config.dcdc.reg0_voltage = Some(::embassy_nrf::config::Reg0Voltage::_3V3); };
+        let expected = quote! { config.dcdc.reg0_voltage = Some(::embassy_nrf::config::Reg0Voltage::_3V3); };
         assert!(tokens.contains(&expected.to_string()), "{tokens}");
 
         let tokens = nrf52833_chip_init("reg0-1v8", r#"dcdc_reg0_voltage = "1V8""#);
-        let expected =
-            quote! { config.dcdc.reg0_voltage = Some(::embassy_nrf::config::Reg0Voltage::_1V8); };
+        let expected = quote! { config.dcdc.reg0_voltage = Some(::embassy_nrf::config::Reg0Voltage::_1V8); };
         assert!(tokens.contains(&expected.to_string()), "{tokens}");
     }
 
@@ -479,7 +480,15 @@ cols = 1
         assert!(!tokens.contains("reg0_voltage"), "{tokens}");
     }
 
-    const CENTRAL_SCHEDULING: &str = "[ble]\nenabled = true\ncentral_event_length_us = 3000\ncentral_acl_event_spacing_us = 3750";
+    #[test]
+    fn nrf52833_enables_flash_icache() {
+        let tokens = nrf52833_chip_init("icache", "");
+        let expected = quote! { ::embassy_nrf::pac::NVMC.icachecnf().write(|w| w.set_cacheen(true)); };
+        assert!(tokens.contains(&expected.to_string()), "{tokens}");
+    }
+
+    const CENTRAL_SCHEDULING: &str =
+        "[ble]\nenabled = true\ncentral_event_length_us = 3000\ncentral_acl_event_spacing_us = 3750";
 
     #[test]
     fn central_applies_the_configured_sdc_scheduling() {
@@ -499,10 +508,7 @@ cols = 1
         for tokens in [peripheral, unset] {
             assert!(tokens.contains("build_sdc"), "{tokens}");
             assert!(!tokens.contains("NordicEventLengthSet"), "{tokens}");
-            assert!(
-                !tokens.contains("NordicCentralAclEventSpacingSet"),
-                "{tokens}"
-            );
+            assert!(!tokens.contains("NordicCentralAclEventSpacingSet"), "{tokens}");
         }
     }
 }

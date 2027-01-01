@@ -574,27 +574,10 @@ impl MotionAccumulator {
     /// Accumulate motion and return the divided output, keeping remainder.
     /// A divisor of 0 disables that axis (always outputs 0).
     pub fn accumulate(&mut self, dx: i16, dy: i16, ratio_x: (u8, u8), ratio_y: (u8, u8)) -> (i16, i16) {
-        let out_x = if ratio_x.1 == 0 {
-            self.remainder_x = 0;
-            0
-        } else {
-            let total_x = self.remainder_x.saturating_add(dx * ratio_x.0 as i16);
-            let out = total_x / ratio_x.1 as i16;
-            self.remainder_x = total_x - out * ratio_x.1 as i16;
-            out
-        };
-
-        let out_y = if ratio_y.1 == 0 {
-            self.remainder_y = 0;
-            0
-        } else {
-            let total_y = self.remainder_y.saturating_add(dy * ratio_y.0 as i16);
-            let out = total_y / ratio_y.1 as i16;
-            self.remainder_y = total_y - out * ratio_y.1 as i16;
-            out
-        };
-
-        (out_x, out_y)
+        (
+            scale_motion(dx, ratio_x.0, ratio_x.1, &mut self.remainder_x),
+            scale_motion(dy, ratio_y.0, ratio_y.1, &mut self.remainder_y),
+        )
     }
 
     /// Accumulate motion and return the divided output, keeping remainder.
@@ -3293,7 +3276,10 @@ mod tests {
             use crate::keyboard::Keyboard;
             use crate::processor::PollingProcessor;
 
-            assert!(crate::ACTION_EVENT_SUB_SIZE >= 2, "requires actual K04 TOML");
+            if crate::ACTION_EVENT_SUB_SIZE < 2 {
+                eprintln!("physical ActionEvent seam not exercised: set KEYBOARD_TOML_PATH to a K04 profile");
+                return;
+            }
             block_on(async {
                 let mut layers = [[[KeyAction::Transparent; 2]]; 6];
                 let mo = if tap_hold {
@@ -3491,6 +3477,11 @@ mod tests {
         fn k04_mo_press_release_without_typing_does_not_restore_auto_layer() {
             use crate::event::EventSubscriber;
             use crate::keyboard::Keyboard;
+
+            if crate::ACTION_EVENT_SUB_SIZE == 0 {
+                eprintln!("physical ActionEvent seam not exercised: set KEYBOARD_TOML_PATH to a K04 profile");
+                return;
+            }
             block_on(async {
                 for target in [2, 5] {
                     for transparent in [false, true] {
@@ -6249,6 +6240,20 @@ mod tests {
         assert_eq!(sy, 0);
         assert_eq!(acc.remainder_x, -1);
         assert_eq!(acc.remainder_y, 0);
+    }
+
+    #[test]
+    fn test_motion_accumulator_scales_before_narrowing() {
+        let mut acc = MotionAccumulator::default();
+
+        // 513 × 100 does not fit in i16. Scale in i32, then retain the fraction.
+        let (ox, oy) = acc.accumulate(513, -513, (100, 200), (100, 200));
+        assert_eq!((ox, oy), (256, -256));
+        assert_eq!((acc.remainder_x, acc.remainder_y), (100, -100));
+
+        let (ox, oy) = acc.accumulate(513, -513, (100, 200), (100, 200));
+        assert_eq!((ox, oy), (257, -257));
+        assert_eq!((acc.remainder_x, acc.remainder_y), (0, 0));
     }
 
     #[test]

@@ -380,6 +380,27 @@ pub enum HidKeyCode {
     RAlt = 0x00E6,
     /// Right GUI
     RGui = 0x00E7,
+    AcRedo = 0x00C3,
+    SnapShot = 0x00C4,
+    MediaPlay = 0x00C5,
+    MediaPause = 0x00C6,
+    MediaRandomPlay = 0x00C7,
+    MediaRepeat = 0x00C8,
+    MediaStopEject = 0x00C9,
+    ScreenLock = 0x00CA,
+    AcNew = 0x00CB,
+    AcOpen = 0x00CC,
+    AcClose = 0x00E8,
+    AcExit = 0x00E9,
+    AcSave = 0x00EA,
+    AcPrint = 0x00EB,
+    AcProperties = 0x00EC,
+    AcUndo = 0x00ED,
+    AcCopy = 0x00EE,
+    AcCut = 0x00EF,
+    AcPaste = 0x00F0,
+    AcFind = 0x00F1,
+    NextKeyboardLayoutSelect = 0x00F2,
 }
 
 impl HidKeyCode {
@@ -481,6 +502,27 @@ impl HidKeyCode {
             HidKeyCode::Assistant => Some(ConsumerKey::Assistant),
             HidKeyCode::MissionControl => Some(ConsumerKey::DesktopShowAllWindows),
             HidKeyCode::Launchpad => Some(ConsumerKey::AcSoftKeyLeft),
+            HidKeyCode::AcRedo => Some(ConsumerKey::Redo),
+            HidKeyCode::SnapShot => Some(ConsumerKey::SnapShot),
+            HidKeyCode::MediaPlay => Some(ConsumerKey::Play),
+            HidKeyCode::MediaPause => Some(ConsumerKey::Pause),
+            HidKeyCode::MediaRandomPlay => Some(ConsumerKey::RandomPlay),
+            HidKeyCode::MediaRepeat => Some(ConsumerKey::Repeat),
+            HidKeyCode::MediaStopEject => Some(ConsumerKey::StopEject),
+            HidKeyCode::ScreenLock => Some(ConsumerKey::Lock),
+            HidKeyCode::AcNew => Some(ConsumerKey::New),
+            HidKeyCode::AcOpen => Some(ConsumerKey::Open),
+            HidKeyCode::AcClose => Some(ConsumerKey::Close),
+            HidKeyCode::AcExit => Some(ConsumerKey::Exit),
+            HidKeyCode::AcSave => Some(ConsumerKey::Save),
+            HidKeyCode::AcPrint => Some(ConsumerKey::Print),
+            HidKeyCode::AcProperties => Some(ConsumerKey::Properties),
+            HidKeyCode::AcUndo => Some(ConsumerKey::Undo),
+            HidKeyCode::AcCopy => Some(ConsumerKey::Copy),
+            HidKeyCode::AcCut => Some(ConsumerKey::Cut),
+            HidKeyCode::AcPaste => Some(ConsumerKey::Paste),
+            HidKeyCode::AcFind => Some(ConsumerKey::Find),
+            HidKeyCode::NextKeyboardLayoutSelect => Some(ConsumerKey::NextKeyboardLayoutSelect),
             _ => None,
         }
     }
@@ -499,5 +541,44 @@ impl HidKeyCode {
 impl From<u8> for HidKeyCode {
     fn from(value: u8) -> Self {
         Self::from_repr(value).unwrap_or(HidKeyCode::No)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn added_consumer_keys_round_trip() {
+        let pairs = [
+            (HidKeyCode::AcRedo, ConsumerKey::Redo),
+            (HidKeyCode::SnapShot, ConsumerKey::SnapShot),
+            (HidKeyCode::MediaPlay, ConsumerKey::Play),
+            (HidKeyCode::MediaPause, ConsumerKey::Pause),
+            (HidKeyCode::MediaRandomPlay, ConsumerKey::RandomPlay),
+            (HidKeyCode::MediaRepeat, ConsumerKey::Repeat),
+            (HidKeyCode::MediaStopEject, ConsumerKey::StopEject),
+            (HidKeyCode::ScreenLock, ConsumerKey::Lock),
+            (HidKeyCode::AcNew, ConsumerKey::New),
+            (HidKeyCode::AcOpen, ConsumerKey::Open),
+            (HidKeyCode::AcClose, ConsumerKey::Close),
+            (HidKeyCode::AcExit, ConsumerKey::Exit),
+            (HidKeyCode::AcSave, ConsumerKey::Save),
+            (HidKeyCode::AcPrint, ConsumerKey::Print),
+            (HidKeyCode::AcProperties, ConsumerKey::Properties),
+            (HidKeyCode::AcUndo, ConsumerKey::Undo),
+            (HidKeyCode::AcCopy, ConsumerKey::Copy),
+            (HidKeyCode::AcCut, ConsumerKey::Cut),
+            (HidKeyCode::AcPaste, ConsumerKey::Paste),
+            (HidKeyCode::AcFind, ConsumerKey::Find),
+            (
+                HidKeyCode::NextKeyboardLayoutSelect,
+                ConsumerKey::NextKeyboardLayoutSelect,
+            ),
+        ];
+        for (hid, consumer) in pairs {
+            assert_eq!(hid.process_as_consumer(), Some(consumer));
+            assert_eq!(consumer.to_hid_keycode(), Some(hid));
+        }
     }
 }

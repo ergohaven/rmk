@@ -146,6 +146,76 @@ mod tests {
     }
 }
 
+/// Tracks pressed keys for one peripheral session. Dropping the manager also
+/// drops this guard, including when BLE cancels the session future.
+struct PeripheralKeys {
+    state: crate::matrix::MatrixState,
+    matrix: PeripheralMatrixConfig,
+}
+
+impl PeripheralKeys {
+    fn new(matrix: PeripheralMatrixConfig) -> Self {
+        Self {
+            state: crate::matrix::MatrixState::new(matrix.rows as usize, matrix.cols as usize),
+            matrix,
+        }
+    }
+
+    fn update(&mut self, event: &KeyboardEvent) {
+        self.state.update(event);
+    }
+
+    fn release_all(&self) {
+        for row in 0..self.matrix.rows {
+            for col in 0..self.matrix.cols {
+                if self.state.read(row, col) {
+                    publish_event(KeyboardEvent::key(
+                        row + self.matrix.row_offset,
+                        col + self.matrix.col_offset,
+                        false,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for PeripheralKeys {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+#[cfg(test)]
+mod peripheral_keys_tests {
+    use super::*;
+
+    #[test]
+    fn drop_releases_only_keys_pressed_in_the_peripheral() {
+        let mut events = KeyboardEvent::subscriber();
+        let matrix = PeripheralMatrixConfig {
+            rows: 2,
+            cols: 2,
+            row_offset: 40,
+            col_offset: 50,
+        };
+        {
+            let mut keys = PeripheralKeys::new(matrix);
+            keys.update(&KeyboardEvent::key(0, 1, true));
+            keys.update(&KeyboardEvent::key(1, 0, true));
+            keys.update(&KeyboardEvent::key(0, 1, false));
+        }
+
+        let mut releases = heapless::Vec::<KeyboardEvent, 4>::new();
+        while let Some(event) = events.try_next_message_pure() {
+            if matches!(event.source, KeyboardEventSource::Key(pos) if pos.row >= 40 && pos.col >= 50) {
+                releases.push(event).unwrap();
+            }
+        }
+        assert_eq!(releases.as_slice(), &[KeyboardEvent::key(41, 50, false)]);
+    }
+}
+
 /// PeripheralManager runs on the central and manages communication with one split peripheral.
 /// It publishes input events from that peripheral and sends the central's state changes back.
 pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
@@ -155,6 +225,7 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     pub(crate) id: usize,
     /// This peripheral's matrix size and placement in the central's keymap
     matrix_config: PeripheralMatrixConfig,
+    keys: PeripheralKeys,
     #[cfg(feature = "dfu_split")]
     pub(crate) passthrough_crc: crate::crc32::Crc32,
     /// Whether to skip hash comparison and always flash firmware.
@@ -180,6 +251,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         Self {
             transceiver,
             matrix_config,
+            keys: PeripheralKeys::new(matrix_config),
             id,
             #[cfg(feature = "dfu_split")]
             passthrough_crc: crate::crc32::Crc32::new(),
@@ -338,7 +410,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     }
 
     /// Process a single message from the peripheral.
-    async fn process_peripheral_message(&self, split_message: SplitMessage) {
+    async fn process_peripheral_message(&mut self, split_message: SplitMessage) {
         trace!("Got message from peripheral: {:?}", split_message);
         match split_message {
             SplitMessage::Key(e) => match e.source {
@@ -354,6 +426,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         e.pressed,
                     ))
                     .await;
+                    // Keep Drop's release list in sync only for delivered events.
+                    self.keys.update(&e);
                 }
                 _ => publish_event_async(e).await,
             },
